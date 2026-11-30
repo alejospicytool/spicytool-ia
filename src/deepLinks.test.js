@@ -38,5 +38,8 @@ describe("links directos", () => {
     expect(LINK_TARGETS.task).toEqual({ view: "tasks", section: "Operaciones" });
     expect(LINK_TARGETS.onboarding).toEqual({ view: "onboarding", section: "Operaciones" });
     expect(LINK_TARGETS.crm).toEqual({ view: "crm", section: "CRM" });
+    expect(LINK_TARGETS.metrics_failed).toEqual({ view: "metrics_failed", section: "Métricas" });
+    expect(parseEntityLink("?cobros=1")).toEqual({ type: "metrics_failed", id: "1" });
+    expect(clearedSearch("?cobros=1&x=2")).toBe("?x=2");
   });
 });

@@ -3,10 +3,12 @@
 // Reglas: no se le avisa a alguien de lo que asignó él mismo; cada asignación se avisa UNA sola vez (se anota antes de mandar: mejor perder un aviso que repetirlo);
 // si a una persona le caen más de 3 de golpe, se manda un solo aviso resumen; los dispositivos que ya no existen se borran solos.
 import { cleanSubscription } from "./webPush.js";
+import { reasonText } from "../src/revenue/failureReasons.js";
 
 const WINDOW_MS = 30 * 60_000;        // solo se avisan asignaciones de los últimos 30 minutos (si el servidor estuvo caído más, no se manda lo viejo)
 const KEEP_MS = 7 * 24 * 3600_000;
 const MAX_INDIVIDUAL = 3;
+const FAILURE_MAX_AGE_MS = 3 * 24 * 3600_000; // un fallo cuya primera falla es de hace más de 3 días no es una novedad (por ejemplo, algo que aparece recién al sincronizar con Stripe)
 
 const LINKS = { ticket: "ticket", dev_task: "devtask", task: "task" };
 export const linkFor = (appUrl, entityType, id) => `${String(appUrl).replace(/\/+$/, "")}/?${LINKS[entityType]}=${encodeURIComponent(id)}`;
@@ -23,9 +25,63 @@ export function messageFor(a, info = {}, appUrl) {
   return { title: "Te asignaron una tarea", body: title, url, tag: "asig-" + a.id };
 }
 
+// Qué dice el aviso de UN cobro rechazado (fila de rev_payment_failures).
+export function messageForFailure(f, name, appUrl) {
+  const amount = `${Number(f.amount_due || 0).toLocaleString("es-AR", { maximumFractionDigits: 2 })} ${String(f.currency || "usd").toUpperCase()}`;
+  return { title: f.kind === "charge" ? "⚠️ Cobro rechazado" : "⚠️ Pago fallido", body: `${name || "Un cliente"} · ${amount} · ${reasonText(f)}`, url: `${String(appUrl).replace(/\/+$/, "")}/?cobros=1`, tag: "cobro-" + f.invoice_id };
+}
+
 export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.wearespicy.net", now = () => Date.now(), log = console.error } = {}) {
   const configured = !!(store && store.configured && webpush && webpush.configured);
   let running = null;
+
+  // Manda cada mensaje a cada dispositivo de la persona; los dispositivos que ya no existen se borran.
+  async function deliver(msgs, devices, out) {
+    for (const m of msgs) {
+      for (const s of devices) {
+        const r = await webpush.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, m);
+        if (r.ok) out.sent++; else out.failed++;
+        if (r.gone) { try { await store.deleteSubscription(s.endpoint); out.removed++; } catch { /* se reintenta la próxima vez que falle */ } }
+      }
+    }
+  }
+
+  // Cobros rechazados nuevos (Métricas → Pagos fallidos): avisan a los admins y al responsable de Seguimiento de ese cliente.
+  // Cada fila se marca como avisada ANTES de mandar (mejor perder un aviso que repetirlo). Solo avisa de facturas de clientes con suscripción viva
+  // y de cobros sin factura; lo demás (clientes que ya se fueron) se marca igual para no volver a mirarlo.
+  async function runFailures() {
+    const out = { cobros: 0, sent: 0, failed: 0, removed: 0 };
+    if (!store.listFailuresToNotify) return out;
+    const rows = await store.listFailuresToNotify();
+    if (!rows.length) return out;
+    await store.markFailuresNotified(rows.map((r) => r.invoice_id));
+    const keys = [...new Set(rows.map((r) => r.customer_key))];
+    const [live, customers, followup, admins] = await Promise.all([store.listLiveCustomerKeys(keys), store.listRevCustomers(keys), store.listFollowup(), store.listAdminIds()]);
+    const liveSet = new Set(live), byKey = new Map(customers.map((c) => [c.key, c]));
+    const respOf = new Map(followup.filter((f) => !f.baja_en && f.responsable_id).map((f) => [String(f.company_id), f.responsable_id]));
+    const fresh = rows.filter((r) => (r.kind === "charge" || liveSet.has(r.customer_key)) && now() - Date.parse(r.first_failed_at) <= FAILURE_MAX_AGE_MS);
+    out.cobros = fresh.length;
+    if (!fresh.length) return out;
+    const toUser = {};
+    for (const r of fresh) {
+      const c = byKey.get(r.customer_key);
+      const resp = c && c.company_id ? respOf.get(String(c.company_id)) : null;
+      for (const u of new Set([...admins, ...(resp ? [resp] : [])])) (toUser[u] ||= []).push({ r, name: (c && (c.name || c.email)) || "" });
+    }
+    const users = Object.keys(toUser);
+    if (!users.length) return out;
+    const subsOf = {};
+    for (const s of await store.listSubscriptions(users)) (subsOf[s.user_id] ||= []).push(s);
+    for (const u of users) {
+      if (!subsOf[u]) continue;
+      const list = toUser[u];
+      const msgs = list.length > MAX_INDIVIDUAL
+        ? [{ title: `⚠️ ${list.length} cobros rechazados`, body: "Abrí Métricas → Pagos fallidos para verlos.", url: String(appUrl).replace(/\/+$/, "") + "/?cobros=1", tag: "cobro-resumen" }]
+        : list.map((x) => messageForFailure(x.r, x.name, appUrl));
+      await deliver(msgs, subsOf[u], out);
+    }
+    return out;
+  }
 
   async function runOnce() {
     const out = { assignments: 0, sent: 0, failed: 0, removed: 0 };
@@ -59,13 +115,7 @@ export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.
       const msgs = list.length > MAX_INDIVIDUAL
         ? [{ title: `Te asignaron ${list.length} cosas nuevas`, body: "Abrí el backoffice para verlas.", url: String(appUrl).replace(/\/+$/, "") + "/", tag: "asig-resumen" }]
         : list.map((a) => messageFor(a, info[a.entity_type + ":" + a.entity_id], appUrl));
-      for (const m of msgs) {
-        for (const s of subsOf[u]) {
-          const r = await webpush.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, m);
-          if (r.ok) out.sent++; else out.failed++;
-          if (r.gone) { try { await store.deleteSubscription(s.endpoint); out.removed++; } catch { /* se reintenta la próxima vez que falle */ } }
-        }
-      }
+      await deliver(msgs, subsOf[u], out);
     }
     return out;
   }
@@ -73,7 +123,12 @@ export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.
   async function run() {
     if (!configured) return { assignments: 0, sent: 0, failed: 0, removed: 0, skipped: true };
     if (running) return running;
-    running = runOnce().finally(() => { running = null; });
+    running = (async () => {
+      const a = await runOnce();
+      let c = { cobros: 0, sent: 0, failed: 0, removed: 0 };
+      try { c = await runFailures(); } catch (e) { log("Push (cobros rechazados):", e && e.message); } // un fallo acá no frena los avisos de asignaciones
+      return { ...a, sent: a.sent + c.sent, failed: a.failed + c.failed, removed: a.removed + c.removed, cobros: c.cobros };
+    })().finally(() => { running = null; });
     return running;
   }
 

@@ -2,6 +2,8 @@
 // rev_history_monthly, rev_sync_runs). Funciones puras: sin red ni React, con tests.
 // Los meses son de Buenos Aires (igual que el resto del backoffice).
 import { baDateISO } from "../timeTracking.js";
+import { FAILURE_REASONS, reasonText } from "./failureReasons.js";
+export { FAILURE_REASONS, reasonText };
 
 export const MOV_TYPES = ["new", "expansion", "contraction", "churn", "reactivation"];
 export const MOV_LABEL = { new: "Nuevos", expansion: "Expansión", contraction: "Contracción", churn: "Churn", reactivation: "Reactivación" };
@@ -257,6 +259,7 @@ export function computeProjection(baseTotal, proj, keys) {
 
 // ── Pagos fallidos ────────────────────────────────────────────────────────────────────────────────────
 const daysBetween = (a, b) => Math.max(0, Math.floor((new Date(b) - new Date(a)) / 864e5));
+export const CHARGE_DAYS = 30;
 // liveKeys = clientes con alguna suscripción viva (active / past_due / trialing). "Para cobrar" son SOLO las facturas de esos
 // clientes; el resto (clientes que ya se fueron y cuyas facturas quedaron abiertas en Stripe) es deuda histórica y se
 // informa aparte para que no infle el MRR en riesgo. Sin liveKeys, todas cuentan como activas.
@@ -265,7 +268,9 @@ export function failuresSummary({ failures = [], customers = [], liveKeys = null
   const all = failures.filter((f) => f.status === "open")
     .map((f) => ({ ...f, customer: byKey.get(f.customer_key) || null, daysOpen: daysBetween(f.first_failed_at, now) }))
     .sort((a, b) => (a.first_failed_at < b.first_failed_at ? -1 : 1));
-  const isLive = (f) => !liveKeys || liveKeys.has(f.customer_key);
+  // Un cobro rechazado SIN factura (alta de plan que el banco no aprobó) casi nunca tiene suscripción viva: por eso cuenta como "para cobrar"
+  // aunque el cliente no esté en liveKeys, hasta que pasan CHARGE_DAYS (después es historia vieja). Se cierra solo cuando el cliente paga o un admin lo descarta.
+  const isLive = (f) => f.kind === "charge" ? f.daysOpen <= CHARGE_DAYS : !liveKeys || liveKeys.has(f.customer_key);
   const open = all.filter(isLive), legacy = all.filter((f) => !isLive(f));
   const atRisk = new Map();
   for (const f of open) { const c = f.customer; if (c && num(c.mrr) > 0) atRisk.set(c.key, num(c.mrr)); }

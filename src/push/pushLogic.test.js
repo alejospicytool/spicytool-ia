@@ -1,3 +1,4 @@
+/* global Buffer */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { urlBase64ToUint8Array, pushSupport, pushState, sidebarLabel, explain, readEnv, DOT_TONE } from "./pushLogic.js";
 import { configurePushApi, pushKey, pushSubscribe, pushUnsubscribe, pushTest } from "./pushApi.js";

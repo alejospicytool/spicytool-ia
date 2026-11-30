@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { subscriptionMrr, normalizeStripeSub, periodEndOf, verifyStripeSignature, handle, monthsOf, saveManualSubscription, reconcile, mergeFailure, invoiceSubscriptionId, addMonthsISO, todayBA } from "./index.ts";
+import { subscriptionMrr, normalizeStripeSub, periodEndOf, verifyStripeSignature, handle, monthsOf, saveManualSubscription, reconcile, mergeFailure, mergeChargeFailure, invoiceSubscriptionId, addMonthsISO, todayBA } from "./index.ts";
 
 // ── Base y Stripe en memoria ───────────────────────────────────────────────────────────────────────────
 function fakeStore(over = {}) {
@@ -28,7 +28,12 @@ function fakeStore(over = {}) {
     logRun: async (r) => { st.runs.push(r); },
     getFailure: async (id) => st.failures.get(id) || null,
     saveFailure: async (f) => { st.failures.set(f.invoiceId, f); },
-    openFailureIds: async () => [...st.failures.values()].filter((f) => f.status === "open").map((f) => f.invoiceId),
+    openFailureIds: async () => [...st.failures.values()].filter((f) => f.status === "open" && (f.kind || "invoice") === "invoice").map((f) => f.invoiceId),
+    resolveChargeFailures: async (key, before) => {
+      const hit = [...st.failures.values()].filter((f) => f.kind === "charge" && f.status === "open" && f.customerKey === key && f.lastFailedAt < before);
+      for (const f of hit) st.failures.set(f.invoiceId, { ...f, status: "recovered", resolvedAt: "ahora" });
+      return hit.length;
+    },
     createManualPlan: async (name, category, counts) => { const id = "manual:plan-" + st.plans.size; st.plans.set(id, { name, category, countsInMrr: counts }); return id; },
     planExists: async (id) => st.plans.has(id),
     ...over,
@@ -156,7 +161,7 @@ describe("webhook /stripe", () => {
   });
   it("eventos que no manejamos se ignoran (sin registrar)", async () => {
     const store = fakeStore();
-    const res = await handle(await eventReq(evt("e1", "charge.succeeded", "ch_1")), deps(store, fakeStripe()));
+    const res = await handle(await eventReq(evt("e1", "customer.created", "cus_1")), deps(store, fakeStripe()));
     expect(await res.json()).toEqual({ ignored: true });
     expect(store.st.events.size).toBe(0);
   });
@@ -576,6 +581,76 @@ describe("webhook de facturas", () => {
     await handle(await ev("e1", "invoice.payment_failed", invoice()), deps(store, fakeStripe()));
     const again = await handle(await ev("e1", "invoice.payment_failed", invoice()), deps(store, fakeStripe()));
     expect(await again.json()).toEqual({ duplicate: true });
+  });
+});
+
+// Cobro directo sin factura (alta de plan desde el backoffice): Stripe manda charge.failed y NO invoice.payment_failed.
+const charge = (over = {}) => ({ id: "ch_1", customer: "cus_9", amount: 20000, currency: "usd", created: 1796069402, invoice: null, failure_code: "card_declined", failure_message: "Your card was declined.", outcome: { reason: "do_not_honor" }, billing_details: { name: null, email: null }, ...over });
+
+describe("mergeChargeFailure", () => {
+  it("arma la fila: monto, motivo del banco (outcome.reason) y fecha del cargo", () => {
+    expect(mergeChargeFailure(null, charge(), NOW_ISO)).toMatchObject({ invoiceId: "ch_1", kind: "charge", customerKey: "stripe:cus_9", amountDue: 200, currency: "usd", attemptCount: 1, nextAttemptAt: null, failureCode: "do_not_honor", failureMessage: "Your card was declined.", hostedInvoiceUrl: null, status: "open", firstFailedAt: "2026-11-30T20:10:02.000Z", lastFailedAt: "2026-11-30T20:10:02.000Z", resolvedAt: null });
+  });
+  it("sin outcome usa failure_code", () => {
+    expect(mergeChargeFailure(null, charge({ outcome: null }), NOW_ISO).failureCode).toBe("card_declined");
+  });
+  it("si el cargo pertenece a una factura se ignora (ya lo cubre invoice.payment_failed); sin cliente o sin id también", () => {
+    expect(mergeChargeFailure(null, charge({ invoice: "in_1" }), NOW_ISO)).toBeNull();
+    expect(mergeChargeFailure(null, charge({ customer: null }), NOW_ISO)).toBeNull();
+    expect(mergeChargeFailure(null, charge({ id: undefined }), NOW_ISO)).toBeNull();
+  });
+  it("un evento repetido no pisa lo que ya teníamos (por ejemplo un descarte)", () => {
+    const prev = { ...mergeChargeFailure(null, charge(), NOW_ISO), status: "void" };
+    expect(mergeChargeFailure(prev, charge(), NOW_ISO)).toBe(prev);
+  });
+});
+
+describe("webhook de cobros sin factura", () => {
+  const ev = (id, type, ch) => eventReq({ id, type, data: { object: ch } });
+  it("charge.failed sin factura se guarda como cobro rechazado y crea al cliente con el nombre que dice Stripe", async () => {
+    const store = fakeStore(), stripe = fakeStripe([], { getCustomer: async () => ({ name: "Ana Pérez", email: "ana@x.com" }) });
+    const res = await handle(await ev("e1", "charge.failed", charge()), deps(store, stripe));
+    expect(res.status).toBe(200);
+    expect(store.st.failures.get("ch_1")).toMatchObject({ kind: "charge", status: "open", amountDue: 200, customerKey: "stripe:cus_9" });
+    expect(store.st.customers.get("stripe:cus_9")).toMatchObject({ name: "Ana Pérez", email: "ana@x.com" });
+    expect(store.st.finished[0][1]).toEqual({ chargeId: "ch_1", status: "open" });
+  });
+  it("si Stripe no deja leer al cliente igual se guarda el cobro", async () => {
+    const store = fakeStore(), stripe = fakeStripe([], { getCustomer: async () => { throw new Error("Stripe 403"); } });
+    await handle(await ev("e1", "charge.failed", charge()), deps(store, stripe));
+    expect(store.st.failures.get("ch_1").status).toBe("open");
+  });
+  it("charge.failed de una factura se ignora (lo cuenta invoice.payment_failed), sin duplicar", async () => {
+    const store = fakeStore();
+    const res = await handle(await ev("e1", "charge.failed", charge({ invoice: "in_1" })), deps(store, fakeStripe()));
+    expect(res.status).toBe(200);
+    expect(store.st.failures.size).toBe(0);
+    expect(store.st.finished[0][1]).toEqual({ skipped: "tiene_factura" });
+  });
+  it("charge.succeeded del mismo cliente (posterior) marca como recuperados los rechazos sin factura; no toca los de otros clientes", async () => {
+    const store = fakeStore();
+    await handle(await ev("e1", "charge.failed", charge()), deps(store, fakeStripe()));
+    await handle(await ev("e2", "charge.failed", charge({ id: "ch_otro", customer: "cus_otro" })), deps(store, fakeStripe()));
+    const res = await handle(await ev("e3", "charge.succeeded", charge({ id: "ch_ok", created: 1796069402 + 600 })), deps(store, fakeStripe()));
+    expect(res.status).toBe(200);
+    expect(store.st.failures.get("ch_1").status).toBe("recovered");
+    expect(store.st.failures.get("ch_otro").status).toBe("open");
+    expect(store.st.finished.at(-1)[1]).toEqual({ recovered: 1 });
+  });
+  it("un cobro exitoso ANTERIOR al rechazo no lo cierra", async () => {
+    const store = fakeStore();
+    await handle(await ev("e1", "charge.failed", charge()), deps(store, fakeStripe()));
+    await handle(await ev("e2", "charge.succeeded", charge({ id: "ch_viejo", created: 1796069402 - 3600 })), deps(store, fakeStripe()));
+    expect(store.st.failures.get("ch_1").status).toBe("open");
+  });
+  it("el pull nocturno no vuelve a consultar en Stripe los cobros sin factura", async () => {
+    const store = fakeStore();
+    store.st.failures.set("ch_1", { ...mergeChargeFailure(null, charge(), NOW_ISO) });
+    const asked = [];
+    const stripe = fakeStripe([], { getInvoice: async (id) => { asked.push(id); return null; } });
+    await handle(cronReq("pull"), deps(store, stripe));
+    expect(asked).not.toContain("ch_1");
+    expect(store.st.failures.get("ch_1").status).toBe("open");
   });
 });
 

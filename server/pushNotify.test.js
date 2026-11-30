@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { makePushNotifier, messageFor, linkFor } from "./pushNotify.js";
+import { makePushNotifier, messageFor, messageForFailure, linkFor } from "./pushNotify.js";
 
 const NOW = Date.parse("2026-11-30T18:00:00Z");
 const APP = "https://app.test";
@@ -129,5 +129,77 @@ describe("makePushNotifier", () => {
     const store = fakeStore(), wp = fakeWebpush();
     expect(await make(store, wp).sendTest("u1")).toEqual({ ok: true, sent: 1, devices: 1 });
     expect(await make(store, wp).sendTest("nadie")).toEqual({ ok: false, sent: 0, devices: 0 });
+  });
+});
+
+// ── Cobros rechazados (rev_payment_failures) ────────────────────────────────────────────────────────────
+const fail = (o = {}) => ({ invoice_id: "ch_1", customer_key: "stripe:cus_1", kind: "charge", amount_due: 200, currency: "usd", failure_code: "do_not_honor", failure_message: null, first_failed_at: "2026-11-30T17:10:00Z", ...o });
+function failStore({ failures = [fail()], live = ["stripe:cus_1"], customers = [{ key: "stripe:cus_1", name: "Ana Pérez", email: "ana@x.com", company_id: "co1" }], followup = [], admins = ["adm"], subs } = {}) {
+  const s = fakeStore({ assignments: [], subs: subs || [{ endpoint: "https://fcm.googleapis.com/adm", user_id: "adm", p256dh: "p", auth: "a" }, { endpoint: "https://fcm.googleapis.com/resp", user_id: "resp", p256dh: "p", auth: "a" }] });
+  s.pending = failures;
+  s.listFailuresToNotify = vi.fn(async () => s.pending);
+  s.markFailuresNotified = vi.fn(async (ids) => { s.pending = s.pending.filter((f) => !ids.includes(f.invoice_id)); });
+  s.listLiveCustomerKeys = vi.fn(async () => live);
+  s.listRevCustomers = vi.fn(async () => customers);
+  s.listFollowup = vi.fn(async () => followup);
+  s.listAdminIds = vi.fn(async () => admins);
+  return s;
+}
+const toWho = (wp) => wp.send.mock.calls.map((c) => c[0].endpoint.split("/").pop());
+
+describe("messageForFailure", () => {
+  it("cobro sin factura y factura fallida dicen distinto, con cliente, monto, motivo y link a Pagos fallidos", () => {
+    expect(messageForFailure(fail(), "Ana Pérez", APP + "/")).toMatchObject({ title: "⚠️ Cobro rechazado", body: "Ana Pérez · 200 USD · El banco no autorizó", url: `${APP}/?cobros=1`, tag: "cobro-ch_1" });
+    expect(messageForFailure(fail({ kind: "invoice", invoice_id: "in_1", failure_code: "insufficient_funds", amount_due: 300 }), "", APP).title).toBe("⚠️ Pago fallido");
+    expect(messageForFailure(fail({ failure_code: null, failure_message: "Tarjeta vencida." }), "", APP).body).toBe("Un cliente · 200 USD · Tarjeta vencida.");
+  });
+});
+
+describe("avisos de cobros rechazados", () => {
+  it("avisa a los admins y al responsable de Seguimiento del cliente, una sola vez", async () => {
+    const store = failStore({ followup: [{ company_id: "co1", responsable_id: "resp" }] }), wp = fakeWebpush(), n = make(store, wp);
+    const r = await n.run();
+    expect(r).toMatchObject({ cobros: 1, sent: 2 });
+    expect(toWho(wp).sort()).toEqual(["adm", "resp"]);
+    expect(wp.send.mock.calls[0][1]).toMatchObject({ title: "⚠️ Cobro rechazado", body: "Ana Pérez · 200 USD · El banco no autorizó" });
+    await n.run();
+    expect(wp.send).toHaveBeenCalledTimes(2);                                   // la segunda corrida no repite
+  });
+  it("si el cliente no tiene responsable avisa solo a los admins; un responsable dado de baja no cuenta", async () => {
+    const store = failStore({ followup: [{ company_id: "co1", responsable_id: "resp", baja_en: "2026-11-01" }] }), wp = fakeWebpush();
+    await make(store, wp).run();
+    expect(toWho(wp)).toEqual(["adm"]);
+  });
+  it("una factura de un cliente SIN suscripción viva no avisa (pero se marca para no volver a mirarla)", async () => {
+    const store = failStore({ failures: [fail({ invoice_id: "in_x", kind: "invoice" })], live: [] }), wp = fakeWebpush();
+    const r = await make(store, wp).run();
+    expect(r.cobros).toBe(0); expect(wp.send).not.toHaveBeenCalled();
+    expect(store.markFailuresNotified).toHaveBeenCalledWith(["in_x"]);
+  });
+  it("un fallo con la primera falla de hace más de 3 días no se avisa (no es una novedad)", async () => {
+    const store = failStore({ failures: [fail({ first_failed_at: "2026-11-20T10:00:00Z" })] }), wp = fakeWebpush();
+    expect((await make(store, wp).run()).cobros).toBe(0);
+    expect(wp.send).not.toHaveBeenCalled();
+  });
+  it("más de 3 de golpe → un solo aviso resumen por persona", async () => {
+    const failures = [1, 2, 3, 4].map((i) => fail({ invoice_id: "ch_" + i }));
+    const store = failStore({ failures }), wp = fakeWebpush();
+    await make(store, wp).run();
+    expect(wp.send).toHaveBeenCalledTimes(1);
+    expect(wp.send.mock.calls[0][1]).toMatchObject({ title: "⚠️ 4 cobros rechazados", url: `${APP}/?cobros=1` });
+  });
+  it("lo marca como avisado ANTES de mandar", async () => {
+    const store = failStore(), order = [];
+    store.markFailuresNotified = vi.fn(async () => { order.push("marca"); });
+    const wp = fakeWebpush(); wp.send = vi.fn(async () => { order.push("envio"); return { ok: true, status: 201, gone: false }; });
+    await make(store, wp).run();
+    expect(order[0]).toBe("marca");
+  });
+  it("si falla la consulta de cobros, los avisos de asignaciones siguen funcionando", async () => {
+    const store = failStore(); store.listFailuresToNotify = vi.fn(async () => { throw new Error("Supabase 500"); });
+    store.listRecentAssignments = vi.fn(async () => [asg({ user_id: "adm" })]);
+    const wp = fakeWebpush();
+    const r = await make(store, wp).run();
+    expect(r).toMatchObject({ assignments: 1, sent: 1, cobros: 0 });
   });
 });

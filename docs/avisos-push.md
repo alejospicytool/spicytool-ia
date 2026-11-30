@@ -2,6 +2,7 @@
 
 ## Qué hace
 - **Avisos push**: cuando te asignan un ticket, una tarea o una tarea de dev, te llega una notificación al navegador o al celular, aunque tengas el backoffice cerrado. Cada persona los activa en cada dispositivo desde el renglón **Avisos** del pie del menú lateral. No se avisa de lo que uno mismo se asignó.
+- **Cobros rechazados** (30/11/2026): cuando entra un cobro rechazado nuevo (una factura de un cliente con suscripción viva o un cobro directo sin factura) le llega el aviso a los admins y al responsable de Seguimiento de ese cliente. Toca y abre Métricas → Pagos fallidos (`/?cobros=1`). Lo hace `server/pushNotify.js` (`runFailures`) mirando `rev_payment_failures.notified_at is null`; se marca antes de mandar. No avisa fallos con la primera falla de hace más de 3 días. Más de 3 de golpe → un solo resumen.
 - **Seguimiento → tareas**: el día que a un cliente le toca contacto se crea sola una tarea en Tareas, a nombre del responsable del cliente. Se finaliza sola al registrar el contacto. Si cambia el responsable, la tarea pasa a la persona nueva. Como es una tarea real, también aparece en Google Calendar y en "Para hacer hoy" del Inicio, y dispara el aviso push.
 
 ## Puesta en marcha de los avisos (una sola vez, en el droplet)

@@ -310,6 +310,14 @@ describe("pagos fallidos", () => {
     // los recuperados del mes no dependen de la suscripción
     expect(s.recoveredCount).toBe(1);
   });
+  it("cobros rechazados sin factura (kind 'charge'): cuentan para cobrar aunque el cliente no tenga suscripción viva, hasta 30 días", () => {
+    const ch = (id, first, over = {}) => ({ invoice_id: id, customer_key: "stripe:nuevo", status: "open", kind: "charge", amount_due: 200, currency: "usd", attempt_count: 1, first_failed_at: first, last_failed_at: first, ...over });
+    const s = failuresSummary({ failures: [ch("ch_hoy", "2026-11-10T08:00:00Z"), ch("ch_viejo", "2026-09-01T08:00:00Z"), ch("ch_ok", "2026-11-09T08:00:00Z", { status: "void", resolved_at: "2026-11-09T09:00:00Z" })], customers: [{ key: "stripe:nuevo", name: "N", mrr: 0 }], liveKeys: new Set(), now });
+    expect(s.open.map((x) => x.invoice_id)).toEqual(["ch_hoy"]);
+    expect(s.legacy.map((x) => x.invoice_id)).toEqual(["ch_viejo"]);
+    expect(s.openAmount).toBe(200);
+    expect(s.mrrAtRisk).toBe(0);                                              // sin MRR: no infla el riesgo
+  });
   it("sin liveKeys todas cuentan como activas (compatibilidad)", () => {
     expect(r.legacyCount).toBe(0); expect(r.openCount).toBe(3);
   });

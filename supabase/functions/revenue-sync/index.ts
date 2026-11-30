@@ -3,6 +3,8 @@
 //   POST …/revenue-sync/stripe     Webhook de Stripe (verifica la firma, ignora duplicados, relee la suscripción o la factura).
 //                                  Suscripciones: customer.subscription.created/updated/deleted.
 //                                  Pagos fallidos: invoice.payment_failed / invoice.paid / invoice.voided / invoice.marked_uncollectible.
+//                                  Cobros rechazados SIN factura (alta de plan desde el backoffice): charge.failed (se guarda) y charge.succeeded (marca como recuperados
+//                                  los rechazos anteriores de ese cliente).
 //   POST …/revenue-sync/reconcile  Carga inicial ({"baseline":true}, una sola vez, y solo con todos los planes clasificados)
 //                                  y chequeo nocturno de respaldo.
 //                                  Lo llama pg_cron con el header x-revenue-cron-secret (o un admin logueado).
@@ -21,7 +23,7 @@
 //        REVENUE_CRON_SECRET     un texto largo al azar (el mismo que se usa en el cron de la base)
 //      (SUPABASE_URL, SUPABASE_ANON_KEY y SUPABASE_SERVICE_ROLE_KEY ya los pone Supabase.)
 //   3. Stripe → Developers → Webhooks → Add endpoint → https://<proyecto>.supabase.co/functions/v1/revenue-sync/stripe
-//      con los eventos customer.subscription.created / updated / deleted y invoice.payment_failed / paid / voided / marked_uncollectible.
+//      con los eventos customer.subscription.created / updated / deleted, invoice.payment_failed / paid / voided / marked_uncollectible y charge.failed / charge.succeeded.
 // Las tablas y la función rev_apply_mrr están en supabase_revenue.sql; segmento y pagos fallidos en supabase_revenue_v2.sql.
 
 // ── Cálculo de MRR (todo en USD) ────────────────────────────────────────────────────────────────────────
@@ -153,8 +155,10 @@ function timingSafeEqual(a: string, b: string): boolean {
 
 // ── Pagos fallidos (facturas) ──────────────────────────────────────────────────────────────────────────
 export type FailureStatus = "open" | "recovered" | "void" | "uncollectible";
+// kind 'invoice' = factura de Stripe (invoiceId = in_…); 'charge' = cobro directo sin factura (invoiceId guarda el id del cargo, ch_…)
+export type FailureKind = "invoice" | "charge";
 export type FailureRow = {
-  invoiceId: string; customerKey: string; subscriptionId: string | null; amountDue: number; currency: string;
+  invoiceId: string; kind: FailureKind; customerKey: string; subscriptionId: string | null; amountDue: number; currency: string;
   attemptCount: number; nextAttemptAt: string | null; failureCode: string | null; failureMessage: string | null;
   hostedInvoiceUrl: string | null; status: FailureStatus; firstFailedAt: string; lastFailedAt: string; resolvedAt: string | null;
 };
@@ -184,7 +188,7 @@ export function mergeFailure(prev: FailureRow | null, inv: any, nowIso: string):
   const reason = failureReason(inv);
   const status = invoiceStatus(inv);
   return {
-    invoiceId: inv.id, customerKey,
+    invoiceId: inv.id, kind: "invoice", customerKey,
     subscriptionId: invoiceSubscriptionId(inv) ?? prev?.subscriptionId ?? null,
     amountDue: (inv.amount_remaining ?? inv.amount_due ?? 0) / 100,
     currency: String(inv.currency || prev?.currency || "usd").toLowerCase(),
@@ -198,6 +202,24 @@ export function mergeFailure(prev: FailureRow | null, inv: any, nowIso: string):
     firstFailedAt: [prev?.firstFailedAt, isoOf(inv.created)].filter(Boolean).sort()[0] ?? nowIso,
     lastFailedAt: status === "open" ? nowIso : prev?.lastFailedAt ?? nowIso,
     resolvedAt: status === "open" ? null : prev?.resolvedAt ?? nowIso,
+  };
+}
+
+// Cobro rechazado SIN factura (charge.failed con invoice = null). Si el cargo pertenece a una factura ya lo cubre invoice.payment_failed.
+// Cada intento es un cargo distinto (id propio), así que no hay nada que "unir": si ya lo teníamos (evento repetido) se devuelve tal cual.
+export function mergeChargeFailure(prev: FailureRow | null, ch: any, nowIso: string): FailureRow | null {
+  if (!ch || !ch.id || ch.invoice) return null;
+  const cus = typeof ch.customer === "string" ? ch.customer : ch.customer?.id;
+  if (!cus) return null;
+  if (prev) return prev;
+  const at = isoOf(ch.created) ?? nowIso;
+  return {
+    invoiceId: ch.id, kind: "charge", customerKey: `stripe:${cus}`, subscriptionId: null,
+    amountDue: (ch.amount ?? 0) / 100, currency: String(ch.currency || "usd").toLowerCase(),
+    attemptCount: 1, nextAttemptAt: null,
+    // outcome.reason es el motivo del banco (insufficient_funds, do_not_honor…); failure_code suele ser solo "card_declined"
+    failureCode: ch.outcome?.reason || ch.failure_code || null, failureMessage: ch.failure_message || null,
+    hostedInvoiceUrl: null, status: "open", firstFailedAt: at, lastFailedAt: at, resolvedAt: null,
   };
 }
 
@@ -222,7 +244,8 @@ export interface Store {
   audit(row: { subscriptionId: string; before: SubDoc | null; after: SubDoc; userId: string | null }): Promise<void>;
   getFailure(invoiceId: string): Promise<FailureRow | null>;
   saveFailure(row: FailureRow): Promise<void>;
-  openFailureIds(): Promise<string[]>;
+  openFailureIds(): Promise<string[]>; // solo de facturas (los cobros sin factura no se vuelven a consultar en Stripe)
+  resolveChargeFailures(customerKey: string, beforeIso: string): Promise<number>; // cobros rechazados abiertos de ese cliente, anteriores a un cobro exitoso → recuperados
   logRun(run: { kind: string; fixes: number; stale: number; unclassified: number; errors: unknown[] }): Promise<void>;
   createManualPlan(name: string, category: string, countsInMrr: boolean): Promise<string>;
   planExists(priceId: string): Promise<boolean>;
@@ -234,6 +257,7 @@ export interface StripeApi {
   getProduct(id: string): Promise<any>;
   getInvoice(id: string): Promise<any | null>; // con el payment_intent expandido para leer el motivo del rechazo
   listOpenInvoices(): AsyncIterable<any>;
+  getCustomer?(id: string): Promise<any | null>; // opcional: para ponerle nombre y mail a un cliente que solo conocemos por un cobro rechazado
 }
 
 type Ctx = { store: Store; stripe: StripeApi; now: () => Date; coupons: Map<string, any>; known: Set<string> | null };
@@ -272,6 +296,26 @@ export async function saveInvoiceFailure(ctx: Ctx, evInvoice: any, { refetch = t
   const row = mergeFailure(await ctx.store.getFailure(inv.id), inv, ctx.now().toISOString());
   if (row) await ctx.store.saveFailure(row);
   return row;
+}
+// Registra un cobro rechazado sin factura. El cliente puede no existir todavía en Métricas (nunca llegó a tener suscripción): se crea con lo que se sepa de él.
+export async function saveChargeFailure(ctx: Ctx, ch: any): Promise<FailureRow | null> {
+  const cus = typeof ch.customer === "string" ? ch.customer : ch.customer?.id;
+  const key = cus ? `stripe:${cus}` : null;
+  if (!key || ch.invoice) return null;
+  let name: string | undefined = ch.billing_details?.name || undefined, email: string | undefined = ch.billing_details?.email || ch.receipt_email || undefined;
+  if (!name || !email) {
+    try { const c = ctx.stripe.getCustomer ? await ctx.stripe.getCustomer(cus) : null; name = name || c?.name || undefined; email = email || c?.email || undefined; } catch { /* sin nombre: se ve el id del cliente */ }
+  }
+  await ctx.store.upsertCustomer({ key, source: "stripe", name, email });
+  const row = mergeChargeFailure(await ctx.store.getFailure(ch.id), ch, ctx.now().toISOString());
+  if (row) await ctx.store.saveFailure(row);
+  return row;
+}
+// Un cobro exitoso del cliente cierra los rechazos sin factura anteriores a él (ya pudo pagar).
+export async function recoverChargeFailures(ctx: Ctx, ch: any): Promise<number> {
+  const cus = typeof ch.customer === "string" ? ch.customer : ch.customer?.id;
+  if (!cus) return 0;
+  return ctx.store.resolveChargeFailures(`stripe:${cus}`, isoOf(ch.created) ?? ctx.now().toISOString());
 }
 // Factura pagada / anulada / incobrable: solo se actualiza si antes había fallado (si no, no es de nuestro interés)
 export async function resolveInvoiceFailure(ctx: Ctx, evInvoice: any): Promise<FailureRow | null> {
@@ -447,7 +491,8 @@ export function userIdOf(req: Request): string | null {
 }
 const SUB_EVENTS = ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"];
 const INVOICE_EVENTS = ["invoice.payment_failed", "invoice.paid", "invoice.voided", "invoice.marked_uncollectible"];
-const HANDLED = [...SUB_EVENTS, ...INVOICE_EVENTS];
+const CHARGE_EVENTS = ["charge.failed", "charge.succeeded"];
+const HANDLED = [...SUB_EVENTS, ...INVOICE_EVENTS, ...CHARGE_EVENTS];
 const MAX_BODY = 1_000_000;
 
 export type Deps = {
@@ -481,6 +526,18 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
         const inv = event.data.object;
         const row = event.type === "invoice.payment_failed" ? await saveInvoiceFailure(ctx, inv) : await resolveInvoiceFailure(ctx, inv);
         const result = row ? { invoiceId: row.invoiceId, status: row.status, attempts: row.attemptCount } : { skipped: "sin_fallo_previo" };
+        await deps.store.finishEvent(event.id, result);
+        return reply({ ok: true });
+      }
+      if (CHARGE_EVENTS.includes(event.type)) {
+        const ch = event.data.object;
+        let result: unknown;
+        if (event.type === "charge.failed") {
+          const row = await saveChargeFailure(ctx, ch);
+          result = row ? { chargeId: row.invoiceId, status: row.status } : { skipped: ch.invoice ? "tiene_factura" : "sin_cliente" };
+        } else {
+          result = { recovered: await recoverChargeFailures(ctx, ch) };
+        }
         await deps.store.finishEvent(event.id, result);
         return reply({ ok: true });
       }
@@ -560,6 +617,7 @@ export function makeStripeApi(apiKey: string, fetchFn: typeof fetch = fetch): St
     getCoupon: (id) => get(`coupons/${id}`),
     getProduct: (id) => get(`products/${id}`),
     getInvoice: (id) => get(`invoices/${id}`, { expand: ["payment_intent"] }),
+    getCustomer: (id) => get(`customers/${id}`),
     async *listOpenInvoices() {
       let after: string | undefined;
       for (;;) {
@@ -604,12 +662,17 @@ export function makeStore(sb: any): Store {
     async audit(a) { check(await sb.from("rev_manual_audit").insert({ subscription_id: a.subscriptionId, before: a.before, after: a.after, user_id: a.userId })); },
     async getFailure(id) {
       const r = check(await sb.from("rev_payment_failures").select("*").eq("invoice_id", id).maybeSingle());
-      return r ? { invoiceId: r.invoice_id, customerKey: r.customer_key, subscriptionId: r.subscription_id, amountDue: Number(r.amount_due), currency: r.currency, attemptCount: r.attempt_count, nextAttemptAt: r.next_attempt_at, failureCode: r.failure_code, failureMessage: r.failure_message, hostedInvoiceUrl: r.hosted_invoice_url, status: r.status, firstFailedAt: r.first_failed_at, lastFailedAt: r.last_failed_at, resolvedAt: r.resolved_at } : null;
+      return r ? { invoiceId: r.invoice_id, kind: r.kind === "charge" ? "charge" : "invoice", customerKey: r.customer_key, subscriptionId: r.subscription_id, amountDue: Number(r.amount_due), currency: r.currency, attemptCount: r.attempt_count, nextAttemptAt: r.next_attempt_at, failureCode: r.failure_code, failureMessage: r.failure_message, hostedInvoiceUrl: r.hosted_invoice_url, status: r.status, firstFailedAt: r.first_failed_at, lastFailedAt: r.last_failed_at, resolvedAt: r.resolved_at } : null;
     },
     async saveFailure(f) {
-      check(await sb.from("rev_payment_failures").upsert({ invoice_id: f.invoiceId, customer_key: f.customerKey, subscription_id: f.subscriptionId, amount_due: f.amountDue, currency: f.currency, attempt_count: f.attemptCount, next_attempt_at: f.nextAttemptAt, failure_code: f.failureCode, failure_message: f.failureMessage, hosted_invoice_url: f.hostedInvoiceUrl, status: f.status, first_failed_at: f.firstFailedAt, last_failed_at: f.lastFailedAt, resolved_at: f.resolvedAt, updated_at: new Date().toISOString() }, { onConflict: "invoice_id" }));
+      check(await sb.from("rev_payment_failures").upsert({ invoice_id: f.invoiceId, kind: f.kind, customer_key: f.customerKey, subscription_id: f.subscriptionId, amount_due: f.amountDue, currency: f.currency, attempt_count: f.attemptCount, next_attempt_at: f.nextAttemptAt, failure_code: f.failureCode, failure_message: f.failureMessage, hosted_invoice_url: f.hostedInvoiceUrl, status: f.status, first_failed_at: f.firstFailedAt, last_failed_at: f.lastFailedAt, resolved_at: f.resolvedAt, updated_at: new Date().toISOString() }, { onConflict: "invoice_id" }));
     },
-    async openFailureIds() { return (await fetchAll((a, b) => sb.from("rev_payment_failures").select("invoice_id").eq("status", "open").order("invoice_id").range(a, b))).map((r: any) => r.invoice_id); },
+    async openFailureIds() { return (await fetchAll((a, b) => sb.from("rev_payment_failures").select("invoice_id").eq("status", "open").eq("kind", "invoice").order("invoice_id").range(a, b))).map((r: any) => r.invoice_id); },
+    async resolveChargeFailures(customerKey, beforeIso) {
+      const nowIso = new Date().toISOString();
+      const rows = check(await sb.from("rev_payment_failures").update({ status: "recovered", resolved_at: nowIso, updated_at: nowIso }).eq("customer_key", customerKey).eq("kind", "charge").eq("status", "open").lt("last_failed_at", beforeIso).select("invoice_id"));
+      return (rows || []).length;
+    },
     async logRun(r) { check(await sb.from("rev_sync_runs").insert({ kind: r.kind, fixes: r.fixes, stale: r.stale, unclassified: r.unclassified, errors: r.errors })); },
     async createManualPlan(name, category, countsInMrr) {
       const price_id = `manual:${crypto.randomUUID()}`;

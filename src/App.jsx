@@ -29,6 +29,8 @@ import { configurePushApi } from "./push/pushApi.js";
 import { configureCalendarApi, requestCalendarSync } from "./calendar/calendarApi.js";
 import { configureFollowupApi, syncFollowupTasks } from "./seguimiento/followupApi.js";
 import HoyCard from "./inicio/HoyCard.jsx";
+import CobrosCard from "./inicio/CobrosCard.jsx";
+import { useCobrosRechazados } from "./inicio/useCobrosRechazados.js";
 import { useCrmItems } from "./inicio/useCrmItems.js";
 import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda } from "./inicio/inicioLogic.js";
 import { meFirstById, meFirstName } from "./meFirst.js";
@@ -2279,7 +2281,7 @@ function fmtDuration(ms) {
 // ── Inicio (landing personal) ───────────────────────────────────────────────
 const INICIO_LAST_VISIT_KEY = "spicy_inicio_last_visit";
 
-function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory, devTaskHistory, comments, currentUserEmail, canSeeOperaciones, canSeeDevs, setView, followup=[], meId=null, onboarding=[], me=null, sb=null, canSeeCrm=false, onOpenItem=()=>{} }) {
+function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory, devTaskHistory, comments, currentUserEmail, canSeeOperaciones, canSeeDevs, setView, followup=[], meId=null, onboarding=[], me=null, sb=null, canSeeCrm=false, canSeeMetrics=false, onOpenItem=()=>{} }) {
   // Se lee la visita anterior UNA sola vez (antes de pisarla) para poder marcar
   // qué cambió desde la última vez que el usuario entró a Inicio.
   const [lastVisit] = useState(() => {
@@ -2316,6 +2318,7 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
   const hoyD = new Date();
   const pasosMios = canSeeOperaciones ? pasosParaHacer(onboarding, hoyD, r=>esMio(r, me)) : [];
   const crmItems = useCrmItems(sb, me, canSeeCrm);
+  const cobros = useCobrosRechazados(sb, canSeeMetrics);
   const agenda = buildAgenda({
     bloqueantes: canSeeOperaciones ? agendaBloqueantes(myOpenTickets) : [],
     tareas: canSeeOperaciones ? agendaTareas(myOpenTasks, todayISO) : [],
@@ -2339,6 +2342,7 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
       </div>
 
       {canSeeOperaciones && <SeguimientoBanner rows={followup} userId={meId} onOpen={()=>setView("seguimiento")}/>}
+      {canSeeMetrics && <CobrosCard info={cobros} onOpenAll={()=>setView("metrics_failed")}/>}
       {(canSeeOperaciones||canSeeCrm) && <HoyCard agenda={agenda} equipoOnboarding={equipoOnb} onOpen={onOpenItem}/>}
 
       <div style={{ display:"flex",gap:16,flexWrap:"wrap" }}>
@@ -6524,7 +6528,7 @@ export default function SpicyFinanzas() {
       {view==="referrals"&&<ReferralDashboard txns={txns} referrers={referrers} referredClients={referredClients} payments={referredClientPayments} isAdmin={isAdmin} onRefresh={loadAll}/>}
       {view==="runway"&&<RunwayView txns={txns} accounts={accounts}/>}
       {view==="pnl"&&<PnLView txns={txns}/>}
-      {view==="inicio"&&<InicioView myOpenTickets={myOpenTickets} myOpenDevTasks={myOpenDevTasks} myOpenTasks={myOpenTasks} ticketHistory={ticketStatusHistory} devTaskHistory={devTaskStatusHistory} comments={comments} currentUserEmail={session.user.email} canSeeOperaciones={canSeeSection("Operaciones")} canSeeDevs={canSeeSection("Devs")} setView={setView} followup={followup} meId={session.user.id} onboarding={onboarding} me={meUser} sb={sb} canSeeCrm={canSeeSection("CRM")} onOpenItem={openAgendaItem}/>}
+      {view==="inicio"&&<InicioView myOpenTickets={myOpenTickets} myOpenDevTasks={myOpenDevTasks} myOpenTasks={myOpenTasks} ticketHistory={ticketStatusHistory} devTaskHistory={devTaskStatusHistory} comments={comments} currentUserEmail={session.user.email} canSeeOperaciones={canSeeSection("Operaciones")} canSeeDevs={canSeeSection("Devs")} setView={setView} followup={followup} meId={session.user.id} onboarding={onboarding} me={meUser} sb={sb} canSeeCrm={canSeeSection("CRM")} canSeeMetrics={canSeeSection("Métricas")} onOpenItem={openAgendaItem}/>}
       {view==="opsdash"&&<OperationsSummaryView tickets={tickets} tasks={tasks} statusHistory={ticketStatusHistory} assignees={entityAssignees} allUsers={allUsers} setView={setView}/>}
       {view==="tickets"&&<TicketsView tickets={tickets} statusHistory={ticketStatusHistory} allUsers={allUsers} currentUserEmail={session.user.email} currentUserId={session.user.id} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} devTasks={devTasks} setView={setView} onRefresh={loadAll} openId={pendingLink?.type==="ticket"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} followup={followup} clientLinks={clientLinks}/>}
       {view==="tasks"&&<TasksView tasks={tasks} allUsers={allUsers} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} currentUserEmail={session.user.email} currentUserId={session.user.id} onRefresh={refreshAndSyncCalendar} openId={pendingLink?.type==="task"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)}/>}

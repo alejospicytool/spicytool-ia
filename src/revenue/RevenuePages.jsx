@@ -4,7 +4,7 @@ import { useAsync } from "../admin/adminHooks.js";
 import { listStripeCustomers } from "../admin/adminApi.js";
 import { companyOfRevCustomer, revCustomersSummary } from "../cliente360/cliente360Logic.js";
 import { nextCharge, chargeText, upcomingCharges, groupByDay, dayLabel, fmtDiaCorto } from "./proximoCobro.js";
-import { periodKpis, customerMonthly, segmentSummary, matchSegment, projectionMonths, projectionDefaults, computeProjection, failuresSummary, liveCustomerKeys, planUsage, movementsFor } from "./revenueMetrics.js";
+import { periodKpis, customerMonthly, segmentSummary, matchSegment, projectionMonths, projectionDefaults, computeProjection, failuresSummary, reasonText, liveCustomerKeys, planUsage, movementsFor } from "./revenueMetrics.js";
 import { Kpi, PageHeader, Notice, Alerts, Modal, MonthBars, money, signed, pct, monthLabel, monthShort, fmtDate, fmtDateTime, initials } from "./revenueUi.jsx";
 import { callFn } from "./revenueApi.js";
 import { previewCobro, liveCobros, isCobro, cobroText, coverageEnd, monthsOfCobro, addMonthsISO, fmtDia, COBRO_ATAJOS, COBRO_MESES_MAX } from "./cobroManual.js";
@@ -14,8 +14,6 @@ import { askConfirm } from "../confirmStore.js";
 const SEG_LABEL = { inmobiliaria: "🏠 Inmobiliaria", otro: "◎ Otro" };
 const CATEGORIES = [["sin_clasificar", "Sin clasificar"], ["saas", "SaaS (suma al MRR)"], ["pass_through", "Pass-through (créditos Ads)"], ["servicio", "Servicio (honorarios, landing, web)"], ["test", "Test (planes de 1 dólar)"]];
 const DEFAULT_COUNTS = { saas: true, pass_through: false, servicio: false, test: false, sin_clasificar: false };
-const REASONS = { card_declined: "Tarjeta rechazada", insufficient_funds: "Fondos insuficientes", expired_card: "Tarjeta vencida", incorrect_cvc: "CVC incorrecto", processing_error: "Error de procesamiento", authentication_required: "Requiere autenticación", do_not_honor: "El banco no autorizó", lost_card: "Tarjeta reportada", stolen_card: "Tarjeta reportada", generic_decline: "Rechazo genérico", fraudulent: "Marcada como fraude" };
-const reasonText = (f) => (f.failure_code ? REASONS[f.failure_code] || f.failure_code : f.failure_message || "Motivo no informado");
 
 // ── Overview ─────────────────────────────────────────────────────────────────────────────────────────
 export function Overview({ d, rows, seg, done, alerts, go, sb, reload, ro }) {
@@ -183,38 +181,51 @@ export function RetentionPage({ rows }) {
 }
 
 // ── Pagos fallidos ───────────────────────────────────────────────────────────────────────────────────
-export function FailedPage({ d, now }) {
+export function FailedPage({ d, now, sb, reload, ro = false }) {
   const fs = useMemo(() => failuresSummary({ failures: d.failures, customers: d.customers, liveKeys: liveCustomerKeys(d.subs), involuntaryKeys: d.involuntaryKeys, events: d.events, now }), [d, now]);
   const resolved = useMemo(() => d.failures.filter((f) => f.status !== "open" && f.resolved_at && now - new Date(f.resolved_at) < 30 * 864e5).sort((a, b) => (a.resolved_at < b.resolved_at ? 1 : -1)), [d.failures, now]);
   const [showResolved, setShowResolved] = useState(false), [showLegacy, setShowLegacy] = useState(false);
   const names = useMemo(() => Object.fromEntries(d.customers.map((c) => [c.key, c])), [d.customers]);
+  const [busyId, setBusyId] = useState(""), [err, setErr] = useState("");
+  // Un cobro rechazado sin factura se cierra solo cuando el cliente paga; si ya no hay que perseguirlo, un admin lo descarta.
+  async function descartar(f) {
+    const c = names[f.customer_key];
+    if (!(await askConfirm({ title: "Descartar el cobro rechazado", message: `Se deja de perseguir el cobro de ${(c && (c.name || c.email)) || f.customer_key} (${Number(f.amount_due).toLocaleString("es-AR")} ${String(f.currency).toUpperCase()}). Queda en "Resueltos" como descartado.`, confirmLabel: "Descartar", danger: false }))) return;
+    setBusyId(f.invoice_id); setErr("");
+    const { error } = await sb.from("rev_payment_failures").update({ status: "void", resolved_at: new Date().toISOString() }).eq("invoice_id", f.invoice_id).eq("kind", "charge");
+    if (error) setErr("No se pudo descartar: " + error.message); else await reload();
+    setBusyId("");
+  }
   if (!d.v2) return <div><PageHeader title="Pagos fallidos" /><div className="card"><div className="empty">Falta aplicar <b>supabase_revenue_v2.sql</b> en Supabase para registrar los pagos fallidos.</div></div></div>;
   const STATUS = { recovered: ["badge-green", "Recuperado"], void: ["badge-muted", "Anulada"], uncollectible: ["badge-red", "Incobrable"] };
+  const label = (f) => f.kind === "charge" ? (f.status === "void" ? ["badge-muted", "Descartado"] : STATUS[f.status]) : STATUS[f.status];
   return (
     <div>
-      <PageHeader title="Pagos fallidos" sub="Facturas de Stripe con intentos de cobro rechazados. Stripe reintenta solo; si se agotan los reintentos, la suscripción se cancela." />
+      <PageHeader title="Pagos fallidos" sub="Facturas de Stripe con intentos de cobro rechazados (Stripe reintenta solo; si se agotan los reintentos, la suscripción se cancela) y cobros directos que el banco no aprobó, como un alta de plan desde Cliente 360." />
       <div className="kpi-grid">
         <Kpi color="red" label="MRR en riesgo" value={money(fs.mrrAtRisk)} valueColor={fs.mrrAtRisk ? "var(--accent)" : undefined} sub={`${fs.customersAtRisk} ${fs.customersAtRisk === 1 ? "cliente" : "clientes"} con una factura impaga`} />
-        <Kpi color="yellow" label="Facturas abiertas" value={fs.openCount} sub={fs.openCount ? `${money(fs.openAmount)} por cobrar · clientes con suscripción activa` : "nada pendiente"} />
+        <Kpi color="yellow" label="Cobros abiertos" value={fs.openCount} sub={fs.openCount ? `${money(fs.openAmount)} por cobrar` : "nada pendiente"} />
         <Kpi color="green" label="Recuperados este mes" value={fs.recoveredCount} sub={fs.recoveredCount ? `${money(fs.recoveredAmount)} cobrados` : "—"} />
         <Kpi color="blue" label="Tasa de recuperación" value={fs.recoveryRate == null ? "—" : pct(fs.recoveryRate)} sub="recuperadas / cerradas del mes" />
       </div>
       <div className="card">
-        <div className="card-title">Para cobrar <span className="card-sub">{fs.openCount} {fs.openCount === 1 ? "factura" : "facturas"}</span></div>
-        {fs.open.length === 0 && <div className="empty">No hay pagos fallidos abiertos de clientes con suscripción activa. 🎉</div>}
+        <div className="card-title">Para cobrar <span className="card-sub">{fs.openCount} {fs.openCount === 1 ? "cobro" : "cobros"}</span></div>
+        {err && <div className="notice" role="alert" style={{ background: "#FEE2E2", color: "#991B1B" }}>{err}</div>}
+        {fs.open.length === 0 && <div className="empty">No hay pagos fallidos abiertos. 🎉</div>}
         {fs.open.map((f) => {
-          const c = f.customer, hot = f.attempt_count >= 3 || !f.next_attempt_at;
+          const c = f.customer, charge = f.kind === "charge", hot = charge || f.attempt_count >= 3 || !f.next_attempt_at;
           return (
             <div key={f.invoice_id} className="customer-row">
               <div className="customer-top">
                 <div className="avatar" style={{ borderColor: hot ? "var(--accent)" : "var(--yellow)" }}>{initials(c && (c.name || c.email))}</div>
                 <div className="customer-info">
                   <div className="customer-name">{(c && (c.name || c.email)) || f.customer_key}
-                    <span className={"badge " + (hot ? "badge-red" : "badge-yellow")} style={{ marginLeft: 8 }}>Intento {f.attempt_count}</span></div>
-                  <div className="customer-plan">{reasonText(f)} · hace {f.daysOpen} {f.daysOpen === 1 ? "día" : "días"} · {f.next_attempt_at ? "reintenta el " + fmtDate(f.next_attempt_at) : <span style={{ color: "var(--accent)" }}>sin más reintentos</span>}</div>
+                    <span className={"badge " + (hot ? "badge-red" : "badge-yellow")} style={{ marginLeft: 8 }}>{charge ? "Cobro sin factura" : "Intento " + f.attempt_count}</span></div>
+                  <div className="customer-plan">{reasonText(f)} · {f.daysOpen === 0 ? "hoy" : `hace ${f.daysOpen} ${f.daysOpen === 1 ? "día" : "días"}`} · {charge ? "no se reintenta solo: hay que cobrarle de nuevo" : f.next_attempt_at ? "reintenta el " + fmtDate(f.next_attempt_at) : <span style={{ color: "var(--accent)" }}>sin más reintentos</span>}</div>
                 </div>
                 <div style={{ textAlign: "right" }}><div className="customer-mrr" style={{ color: "var(--accent)" }}>{Number(f.amount_due).toLocaleString("es-AR", { maximumFractionDigits: 2 })} <span style={{ fontSize: 10, color: "#888", fontWeight: 400 }}>{String(f.currency).toUpperCase()}</span></div></div>
                 {f.hosted_invoice_url && <a className="btn-sm" href={f.hosted_invoice_url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "none" }}>Ver factura</a>}
+                {charge && !ro && <button className="btn-sm" disabled={busyId === f.invoice_id} onClick={() => descartar(f)}>{busyId === f.invoice_id ? "Descartando…" : "Descartar"}</button>}
               </div>
               {c && c.email && <div style={{ fontSize: 11, color: "#888", paddingLeft: 46, marginTop: 4 }}>{c.email}</div>}
             </div>
@@ -223,7 +234,7 @@ export function FailedPage({ d, now }) {
       </div>
       {fs.legacyCount > 0 && (
         <div className="card">
-          <div className="card-title">Deuda histórica <span className="card-sub">{fs.legacyCount} {fs.legacyCount === 1 ? "factura" : "facturas"} · {money(fs.legacyAmount)} · de clientes sin suscripción activa</span>
+          <div className="card-title">Deuda histórica <span className="card-sub">{fs.legacyCount} {fs.legacyCount === 1 ? "cobro" : "cobros"} · {money(fs.legacyAmount)} · de clientes sin suscripción activa o de más de 30 días</span>
             <button className="btn-sm" onClick={() => setShowLegacy(!showLegacy)}>{showLegacy ? "Ocultar" : "Ver"}</button></div>
           <div style={{ fontSize: 12, color: "#888" }}>Facturas que quedaron abiertas en Stripe de clientes que ya no tienen suscripción. No cuentan en el MRR en riesgo ni en la tasa de cobro. Si ya no se van a cobrar, conviene anularlas o marcarlas incobrables en Stripe.</div>
           {showLegacy && (
@@ -237,8 +248,8 @@ export function FailedPage({ d, now }) {
         <div className="card-title">Resueltos en los últimos 30 días <button className="btn-sm" onClick={() => setShowResolved(!showResolved)}>{showResolved ? "Ocultar" : `Ver (${resolved.length})`}</button></div>
         {showResolved && (resolved.length === 0 ? <div className="empty">Nada resuelto en el último mes.</div> : (
           <div className="table-wrap"><table><thead><tr><th>Cliente</th><th>Monto</th><th>Intentos</th><th>Resultado</th><th>Fecha</th></tr></thead>
-            <tbody>{resolved.map((f) => { const c = names[f.customer_key]; const [cls, label] = STATUS[f.status] || ["badge-muted", f.status]; return (
-              <tr key={f.invoice_id}><td>{(c && (c.name || c.email)) || f.customer_key}</td><td>{Number(f.amount_due).toLocaleString("es-AR")} {String(f.currency).toUpperCase()}</td><td>{f.attempt_count}</td><td><span className={"badge " + cls}>{label}</span></td><td>{fmtDateTime(f.resolved_at)}</td></tr>); })}</tbody></table></div>))}
+            <tbody>{resolved.map((f) => { const c = names[f.customer_key]; const [cls, text] = label(f) || ["badge-muted", f.status]; return (
+              <tr key={f.invoice_id}><td>{(c && (c.name || c.email)) || f.customer_key}</td><td>{Number(f.amount_due).toLocaleString("es-AR")} {String(f.currency).toUpperCase()}</td><td>{f.attempt_count}</td><td><span className={"badge " + cls}>{text}</span></td><td>{fmtDateTime(f.resolved_at)}</td></tr>); })}</tbody></table></div>))}
       </div>
     </div>
   );
