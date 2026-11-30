@@ -16,3 +16,6 @@ export function meFirstName(names, me) {
   const mine = sellerOfUser(me, list);
   return mine ? [mine, ...list.filter((n) => n !== mine)] : list;
 }
+
+// Cómo figura la persona logueada en una lista de nombres ("" si no figura o no se la puede distinguir). Sirve para dejarla como responsable por defecto de lo que crea.
+export const myNameIn = (names, me) => sellerOfUser(me, names || []);

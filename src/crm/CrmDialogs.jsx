@@ -18,7 +18,7 @@ const QuickActions = ({ list, onPick }) => (
 const stamp = (crm, iso) => crm.fmtStampDate(iso) + " " + formatTimeBA(iso);
 
 // ── Ficha del deal ──────────────────────────────────────────────────────────
-export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClose, commit, toast, openTask, sb }) {
+export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClose, commit, toast, openTask, sb, restricted = false }) {
   const c = crm.S.config;
   const editing = useMemo(() => (id ? A.cloneState(crm.dealById(id)) : A.blankDeal(crm, stage, preset)), []); // eslint-disable-line react-hooks/exhaustive-deps
   const isNew = !id;
@@ -179,7 +179,7 @@ export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClos
           {err && <p className="crm-err full">{err}</p>}
         </div>
         <div className="crm-dlg-f">
-          {!isNew && <button type="button" className="crm-btn danger" onClick={remove}>{armed ? "Confirmar eliminación" : "Eliminar deal"}</button>}
+          {!isNew && !restricted && <button type="button" className="crm-btn danger" onClick={remove}>{armed ? "Confirmar eliminación" : "Eliminar deal"}</button>}
           <button type="button" className="crm-btn" onClick={onClose}>Cancelar</button>
           <button type="submit" className="crm-btn primary">{isNew ? "Crear deal" : "Guardar deal"}</button>
         </div>
@@ -189,7 +189,7 @@ export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClos
 }
 
 // ── Tarea ───────────────────────────────────────────────────────────────────
-export function TaskDialog({ crm, id, dealId, preset, onClose, commit, toast }) {
+export function TaskDialog({ crm, id, dealId, preset, onClose, commit, toast, restricted = false }) {
   const c = crm.S.config;
   const editing = useMemo(() => (id ? A.cloneState(crm.tasks().find((x) => x.id === id)) : A.blankTask(crm, dealId, preset)), []); // eslint-disable-line react-hooks/exhaustive-deps
   const isNew = !id;
@@ -226,7 +226,7 @@ export function TaskDialog({ crm, id, dealId, preset, onClose, commit, toast }) 
           {err && <p className="crm-err full">{err}</p>}
         </div>
         <div className="crm-dlg-f">
-          {!isNew && <button type="button" className="crm-btn danger" onClick={remove}>{armed ? "Confirmar eliminación" : "Eliminar tarea"}</button>}
+          {!isNew && !restricted && <button type="button" className="crm-btn danger" onClick={remove}>{armed ? "Confirmar eliminación" : "Eliminar tarea"}</button>}
           <button type="button" className="crm-btn" onClick={onClose}>Cancelar</button>
           <button type="submit" className="crm-btn primary">{isNew ? "Crear tarea" : "Guardar tarea"}</button>
         </div>

@@ -145,7 +145,7 @@ export default function CrmApp({ sb, me = null, restricted = false, openId = nul
   const tabs = [["hoy", "Hoy"], ["pipeline", "Pipeline"], ["tareas", "Tareas"], ["clientes", "Clientes"], ...(restricted ? [] : [["forecast", "Forecast"], ["config", "Configuración"]])];
   const tab = restricted && (view.tab === "forecast" || view.tab === "config") ? "hoy" : view.tab; // una pestaña guardada de antes, que el vendedor ya no tiene
   const chip = saveState === "saving" ? ["busy", "Guardando…"] : saveState === "error" ? ["err", "No se pudo guardar"] : ["ok", "Guardado"];
-  const common = { crm, commit, open, toast, sb };
+  const common = { crm, commit, open, toast, sb, restricted };
   const handleNudgeOpen = () => { const x = nudge; setNudge(null); if (x.k === "deal") open.deal(x.id); else open.task(x.id); };
 
   return (

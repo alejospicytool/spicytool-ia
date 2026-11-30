@@ -8,7 +8,7 @@
 
 ## Qué ve y qué no
 - Solo **Inicio** y **CRM** en el menú. Todo lo demás (tickets, tareas, onboarding, seguimiento, notas, ideas, finanzas, métricas…) está cerrado también en la base.
-- En el CRM ve y edita **solo los negocios y tareas que creó o que tienen su nombre en "vendedor"**. Es una regla de la base de datos (RLS), no un filtro de pantalla.
+- En el CRM ve, crea y edita **solo los negocios y tareas que creó o que tienen su nombre en "vendedor"**. **No puede borrar** (el botón no aparece y la base lo bloquea). Es una regla de la base de datos (RLS), no un filtro de pantalla.
 - No ve **Forecast** ni **Configuración**, ni el MRR real / meta / churn del equipo. Los números que ve se calculan solo con lo suyo.
 - En "Vendedor" de un negocio solo puede elegirse a sí mismo.
 - Si se asigna un negocio a otro vendedor, lo sigue viendo (porque lo creó); si le asignan uno que creó otro, lo ve desde ese momento.

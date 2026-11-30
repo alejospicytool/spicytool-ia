@@ -5,8 +5,8 @@ describe("roles", () => {
   it("quién puede crear y editar: admin, dev y editor; el reader no", () => {
     expect(ROLES.filter(canWriteOps)).toEqual(["admin", "dev", "editor"]);
   });
-  it("quién puede borrar: solo admin y dev (el editor no)", () => {
-    expect(ROLES.filter(canDeleteOps)).toEqual(["admin", "dev"]);
+  it("quién puede borrar: admin, dev y editor (el editor es igual que dev); el reader y el vendedor no", () => {
+    expect(ROLES.filter(canDeleteOps)).toEqual(["admin", "dev", "editor"]);
   });
   it("quien puede borrar también puede escribir", () => {
     for (const r of ROLES) if (canDeleteOps(r)) expect(canWriteOps(r)).toBe(true);
@@ -16,6 +16,9 @@ describe("roles", () => {
   });
   it("cada rol tiene su descripción", () => {
     for (const r of ROLES) expect(ROLE_HELP[r]).toBeTruthy();
+  });
+  it("el editor puede lo mismo que el dev", () => {
+    expect(canWriteOps("editor")).toBe(canWriteOps("dev")); expect(canDeleteOps("editor")).toBe(canDeleteOps("dev"));
   });
   it("el vendedor no escribe ni borra en las tablas de trabajo y solo ve Inicio y CRM", () => {
     expect(canWriteOps("vendedor")).toBe(false); expect(canDeleteOps("vendedor")).toBe(false);

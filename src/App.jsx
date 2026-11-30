@@ -33,7 +33,7 @@ import CobrosCard from "./inicio/CobrosCard.jsx";
 import { useCobrosRechazados } from "./inicio/useCobrosRechazados.js";
 import { useCrmItems } from "./inicio/useCrmItems.js";
 import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda } from "./inicio/inicioLogic.js";
-import { meFirstById, meFirstName } from "./meFirst.js";
+import { meFirstById, meFirstName, myNameIn } from "./meFirst.js";
 import { askConfirm } from "./confirmStore.js";
 import { canWriteOps, canDeleteOps, ROLE_HELP, sectionAllowedByRole } from "./roles.js";
 
@@ -879,9 +879,9 @@ function UserPermissionsPanel({ users, allowedSections, onRefresh }) {
             <label style={{ fontSize:12,color:"#666",fontWeight:500 }}>Rol
               <select className="spicy-select" value={form.role} onChange={e=>setForm(f=>({...f,role:e.target.value}))} style={{ width:"100%",marginTop:4 }}>
                 <option value="reader">reader (solo lectura)</option>
-                <option value="editor">editor (crea y edita, no borra)</option>
+                <option value="editor">editor (igual que dev: crea, edita y borra)</option>
                 <option value="dev">dev (crea, edita y borra)</option>
-                <option value="vendedor">vendedor (solo CRM: ve únicamente sus negocios)</option>
+                <option value="vendedor">vendedor (solo CRM: ve, crea y edita lo suyo, no borra)</option>
                 <option value="admin">admin</option>
               </select>
             </label>
@@ -919,9 +919,9 @@ function UserPermissionsPanel({ users, allowedSections, onRefresh }) {
             <label style={{ fontSize:12,color:"#666",fontWeight:500 }}>Rol
               <select className="spicy-select" value={editForm.role} onChange={e=>setEditForm(f=>({...f,role:e.target.value}))} style={{ width:"100%",marginTop:4 }}>
                 <option value="reader">reader (solo lectura)</option>
-                <option value="editor">editor (crea y edita, no borra)</option>
+                <option value="editor">editor (igual que dev: crea, edita y borra)</option>
                 <option value="dev">dev (crea, edita y borra)</option>
-                <option value="vendedor">vendedor (solo CRM: ve únicamente sus negocios)</option>
+                <option value="vendedor">vendedor (solo CRM: ve, crea y edita lo suyo, no borra)</option>
                 <option value="admin">admin</option>
               </select>
             </label>
@@ -5485,7 +5485,7 @@ function SpicyCompanyLink({ record, canSearch, canEdit, onSave }) {
 function OnboardingView({ onboarding, history, onRefresh, canSearchSpicy, comments, currentUserId, currentUserEmail, me, onOpenCliente360, openId, onOpenHandled }) {
   const { canWriteOps: canCreate, canDeleteOps: canRemove } = useContext(RoleContext);
   const todayISO = new Date().toISOString().split("T")[0];
-  const emptyForm = () => ({ client_name:"", fecha_registro:todayISO, responsable:"", fuente_de_leads:[], bloqueado:false });
+  const emptyForm = () => ({ client_name:"", fecha_registro:todayISO, responsable:myNameIn(TICKET_TEAM, me), fuente_de_leads:[], bloqueado:false }); // quien carga el cliente queda como responsable (se puede cambiar)
 
   const [mode, setMode] = useState("kanban"); // 'kanban' | 'tabla'
   const [filterEtapa, setFilterEtapa] = useState("");

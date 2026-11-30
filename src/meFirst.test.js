@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { meFirstById, meFirstName } from "./meFirst.js";
+import { meFirstById, meFirstName, myNameIn } from "./meFirst.js";
 
 const users = [{ user_id: "a", name: "Alejo" }, { user_id: "n", name: "Nico" }, { user_id: "t", name: "Tici" }];
 describe("meFirstById", () => {
@@ -28,5 +28,18 @@ describe("meFirstName", () => {
     expect(meFirstName(team, { first_name: "Joaco", email: "product@spicytool.net" })).toEqual(team);
     expect(meFirstName(team, null)).toEqual(team);
     expect(meFirstName(undefined, { first_name: "Nico" })).toEqual([]);
+  });
+});
+
+describe("myNameIn", () => {
+  const team = ["Hernán", "Alejo", "Nico", "Santiago"];
+  it("devuelve el nombre con el que figura la persona logueada (por nombre o por mail)", () => {
+    expect(myNameIn(team, { first_name: "Hernan", email: "h@x.com" })).toBe("Hernán");
+    expect(myNameIn(team, { email: "nico@spicytool.net" })).toBe("Nico");
+  });
+  it("si no figura, no hay sesión o hay dudas devuelve vacío (el responsable queda sin asignar)", () => {
+    expect(myNameIn(team, { first_name: "Pedro", email: "p@x.com" })).toBe("");
+    expect(myNameIn(team, null)).toBe("");
+    expect(myNameIn(null, { first_name: "Nico" })).toBe("");
   });
 });
