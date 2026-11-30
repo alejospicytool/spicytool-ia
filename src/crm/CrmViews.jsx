@@ -4,6 +4,7 @@ import * as A from "./crmActions.js";
 import { callAi, AI_ENABLED } from "./crmAi.js";
 import { askConfirm } from "../confirmStore.js";
 import { WA_ICON, md } from "./crmUi.jsx";
+import { sellerRows, sellerCandidates } from "./crmSellers.js";
 
 const Table = ({ head, rows, total }) => (
   <div className="crm-tbl-wrap"><table className="crm-tbl"><thead><tr>{head.map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
@@ -346,7 +347,42 @@ function ColorPick({ value, onCommit }) {
   useEffect(() => { setV(value || "#6B7A90"); }, [value]);
   return <input type="color" value={v} onChange={(e) => { const x = e.target.value; setV(x); clearTimeout(t.current); t.current = setTimeout(() => onCommit(x), 500); }} />;
 }
-export function ConfigView({ crm, commit }) {
+// Vendedores del CRM: se eligen entre los usuarios del backoffice (no se escriben a mano). Cada uno ve en el CRM solo lo suyo si su rol es Vendedor.
+function SellersPanel({ sb, sellers, edit }) {
+  const [users, setUsers] = useState(null), [pick, setPick] = useState("");
+  useEffect(() => {
+    let alive = true;
+    sb.from("user_roles").select("user_id,email,first_name,last_name,role").then(({ data }) => { if (alive) setUsers(data || []); }, () => { if (alive) setUsers([]); });
+    return () => { alive = false; };
+  }, [sb]);
+  const rows = sellerRows(sellers, users || []), cands = sellerCandidates(users || [], sellers);
+  const add = () => { const c = cands.find((x) => x.user.user_id === pick); if (!c || c.ambiguous) return; setPick(""); edit((crmN) => { crmN.S.config.sellers = [...(crmN.S.config.sellers || []), c.name]; }); };
+  const quitar = (name) => edit((crmN) => { crmN.S.config.sellers = (crmN.S.config.sellers || []).filter((x) => x !== name); });
+  return (
+    <div className="crm-f" key="sellers">Vendedores
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, margin: "6px 0" }}>
+        {rows.map((r) => (
+          <div key={r.name} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+            <b style={{ minWidth: 80 }}>{r.name}</b>
+            {users === null ? <span style={{ color: "#999" }}>…</span> : r.user
+              ? <span style={{ color: "#666", flex: 1 }}>{r.user.email} · {r.user.role}</span>
+              : <span style={{ color: "#B45309", flex: 1 }} title="No hay un usuario con este nombre (o hay más de uno): lo que se le asigne no se puede atar a una persona. Quitalo y sumá al usuario.">⚠ sin usuario vinculado</span>}
+            <button className="crm-btn sm" onClick={() => quitar(r.name)}>Quitar</button>
+          </div>))}
+        {rows.length === 0 && <span style={{ color: "#999", fontSize: 13 }}>Todavía no hay vendedores.</span>}
+      </div>
+      <div style={{ display: "flex", gap: 6 }}>
+        <select className="spicy-select" aria-label="Usuario a sumar como vendedor" value={pick} onChange={(e) => setPick(e.target.value)} disabled={users === null || cands.length === 0}>
+          <option value="">{users === null ? "Cargando usuarios…" : cands.length ? "Sumar un usuario como vendedor…" : "No quedan usuarios para sumar"}</option>
+          {cands.map((c) => <option key={c.user.user_id} value={c.user.user_id} disabled={c.ambiguous}>{c.name} · {c.user.email}{c.ambiguous ? " (nombre repetido: cambiale el nombre en Usuarios)" : ""}</option>)}
+        </select>
+        <button className="crm-btn" onClick={add} disabled={!pick}>Sumar</button>
+      </div>
+    </div>
+  );
+}
+
+export function ConfigView({ crm, commit, sb }) {
   const c = crm.S.config;
   const edit = (fn) => commit((crmN) => fn(crmN));
   const groups = []; c.tags.forEach((t) => { if (groups.indexOf(t.group) < 0) groups.push(t.group); });
@@ -389,8 +425,8 @@ export function ConfigView({ crm, commit }) {
       <section className="crm-panel"><h2>Mensajes de WhatsApp</h2><p className="crm-note">El botón de WhatsApp usa el mensaje de la próxima acción del deal; si no hay uno para esa acción, usa el general. Podés usar {"{nombre}"}, {"{empresa}"} y {"{vendedor}"}.</p>
         <div className="crm-lists">{(c.acciones || []).concat(["Recordatorio de pago", "_general"]).map((k) => (
           <label className="crm-f" key={k}>{k === "_general" ? "General" : k}<textarea className="spicy-input" defaultValue={(c.waTemplates || {})[k] || ""} key={(c.waTemplates || {})[k] || ""} onBlur={(e) => { if (e.target.value !== ((c.waTemplates || {})[k] || "")) edit((x) => { x.S.config.waTemplates = x.S.config.waTemplates || {}; x.S.config.waTemplates[k] = e.target.value; }); }} /></label>))}</div></section>
-      <section className="crm-panel"><h2>Listas</h2><p className="crm-note">Una opción por línea. <b>Vendedores:</b> los usuarios con rol Vendedor (Usuarios) se suman solos y cada uno ve solo sus negocios y tareas. Un nombre escrito acá a mano no queda asociado a ningún usuario: solo lo ven los que ven todo el CRM. Quitá a quien ya no venda.</p>
-        <div className="crm-lists">{list("sellers", "Vendedores")}{list("countries", "Países")}{list("types", "Tipos de cuenta")}{list("sources", "Orígenes")}{list("partners", "Partners")}{list("acciones", "Acciones rápidas")}{list("lostReasons", "Motivos de pérdida")}{list("churnReasons", "Motivos de baja")}</div></section>
+      <section className="crm-panel"><h2>Listas</h2><p className="crm-note">Una opción por línea. <b>Vendedores:</b> se eligen entre los usuarios del backoffice. Los de rol Vendedor se suman solos y ven solo sus negocios y tareas; los demás roles ven todo el CRM.</p>
+        <div className="crm-lists"><SellersPanel sb={sb} sellers={c.sellers || []} edit={edit} />{list("countries", "Países")}{list("types", "Tipos de cuenta")}{list("sources", "Orígenes")}{list("partners", "Partners")}{list("acciones", "Acciones rápidas")}{list("lostReasons", "Motivos de pérdida")}{list("churnReasons", "Motivos de baja")}</div></section>
     </>
   );
 }

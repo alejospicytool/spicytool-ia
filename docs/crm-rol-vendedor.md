@@ -18,7 +18,8 @@
 - Política `crm_row_visible(data, created_by)` en deals y tareas: los demás roles ven todo como antes; el vendedor solo lo creado o asignado a él.
 - `crm_config` solo se lee por la función `crm_config_for_me()` (al vendedor le saca `mrrActual`, `metaMrr`, `metaMes`, `churnPct` y deja solo su nombre en `sellers`).
 - Políticas restrictivas "Vendedor: sin acceso" en las tablas de trabajo.
-- Trigger en `user_roles`: quien pasa a vendedor se suma a `config.sellers`. Si deja de serlo, el nombre queda hasta que un admin lo quite en CRM → Configuración → Listas.
+- Trigger en `user_roles`: quien pasa a vendedor se suma a `config.sellers`. Si deja de serlo, el nombre queda hasta que un admin lo quite en CRM → Configuración → Vendedores.
+- **La lista de vendedores ya no se escribe a mano** (30/11): en CRM → Configuración → Vendedores se elige entre los usuarios del backoffice (`src/crm/crmSellers.js`). Cada fila muestra su usuario; si un nombre no corresponde a un usuario único aparece "sin usuario vinculado".
 - Hernán, Alejo y Santiago (los vendedores de antes) siguen con su rol y ven todo el CRM. Sus negocios quedaron asociados a sus usuarios; si alguno pasa a rol vendedor, verá solo lo suyo.
 
 ## Pendiente conocido
