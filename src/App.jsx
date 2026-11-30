@@ -35,7 +35,7 @@ import { useCrmItems } from "./inicio/useCrmItems.js";
 import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda } from "./inicio/inicioLogic.js";
 import { meFirstById, meFirstName } from "./meFirst.js";
 import { askConfirm } from "./confirmStore.js";
-import { canWriteOps, canDeleteOps, ROLE_HELP } from "./roles.js";
+import { canWriteOps, canDeleteOps, ROLE_HELP, sectionAllowedByRole } from "./roles.js";
 
 // Qué puede hacer el usuario en las tablas de trabajo (solo decide qué botones se ven; la base es la que lo exige).
 const RoleContext = createContext({ canWriteOps: false, canDeleteOps: false });
@@ -834,15 +834,15 @@ function UserPermissionsPanel({ users, allowedSections, onRefresh }) {
                     <div style={{ flex:1,minWidth:0 }}>
                       <div style={{ fontSize:13,color:"#111",fontWeight:600 }}>{displayName(u)}</div>
                       {(u.first_name||u.last_name)&&<div style={{ fontSize:11,color:"#aaa" }}>{u.email}</div>}
-                      <span className={u.role==="admin"?"spicy-badge-green":u.role==="dev"?"spicy-badge-amber":u.role==="editor"?"spicy-badge-blue":"spicy-badge-gray"} title={ROLE_HELP[u.role]||undefined}>{u.role}</span>
+                      <span className={u.role==="admin"?"spicy-badge-green":u.role==="dev"?"spicy-badge-amber":u.role==="editor"?"spicy-badge-blue":u.role==="vendedor"?"spicy-badge-green":"spicy-badge-gray"} title={ROLE_HELP[u.role]||undefined}>{u.role}</span>
                     </div>
                     <button onClick={()=>openEdit(u)} title="Editar" style={{ background:"none",border:"none",cursor:"pointer",color:"#bbb",fontSize:13,padding:4 }}>✎</button>
                   </div>
                 </td>
                 {columns.map(c=>(
                   <td key={c.key} style={{ textAlign:"center",padding:"10px 8px",borderBottom:"1px solid #F5F5F5" }}>
-                    {u.role==="admin" ? (
-                      <span style={{ fontSize:11,color:"#ccc" }}>—</span>
+                    {u.role==="admin" || u.role==="vendedor" ? (
+                      <span style={{ fontSize:11,color:"#ccc" }} title={u.role==="vendedor"?"Un vendedor ve solo Inicio y CRM":undefined}>—</span>
                     ) : (
                       <input type="checkbox" aria-label={`${c.label} para ${displayName(u)}`} checked={isAllowed(u.user_id,c.key)} disabled={!!c.needs && !isAllowed(u.user_id,c.needs)} title={c.needs && !isAllowed(u.user_id,c.needs) ? `Primero tildá ${c.needs}` : c.hint||undefined} onChange={e=>toggle(u.user_id,c.key,e.target.checked)}/>
                     )}
@@ -881,6 +881,7 @@ function UserPermissionsPanel({ users, allowedSections, onRefresh }) {
                 <option value="reader">reader (solo lectura)</option>
                 <option value="editor">editor (crea y edita, no borra)</option>
                 <option value="dev">dev (crea, edita y borra)</option>
+                <option value="vendedor">vendedor (solo CRM: ve únicamente sus negocios)</option>
                 <option value="admin">admin</option>
               </select>
             </label>
@@ -920,6 +921,7 @@ function UserPermissionsPanel({ users, allowedSections, onRefresh }) {
                 <option value="reader">reader (solo lectura)</option>
                 <option value="editor">editor (crea y edita, no borra)</option>
                 <option value="dev">dev (crea, edita y borra)</option>
+                <option value="vendedor">vendedor (solo CRM: ve únicamente sus negocios)</option>
                 <option value="admin">admin</option>
               </select>
             </label>
@@ -6057,12 +6059,12 @@ export default function SpicyFinanzas() {
 
   const isAdmin = role==="admin";
   const myAllowedSections = new Set(session ? allowedSections.filter(a=>a.user_id===session.user.id).map(a=>a.section) : []);
-  const canSeeSection = (label) => ALWAYS_VISIBLE_SECTIONS.includes(label) || isAdmin || myAllowedSections.has(label);
+  const canSeeSection = (label) => { const byRole = sectionAllowedByRole(role, label); return byRole !== null ? byRole : (ALWAYS_VISIBLE_SECTIONS.includes(label) || isAdmin || myAllowedSections.has(label)); };
   // Lo que busca el buscador global: lo que ya está cargado + las secciones del menú que esta persona puede ver (los permisos se aplican acá).
   const searchData = useMemo(()=>{
     const adm = role==="admin";
     const mine = new Set(session ? allowedSections.filter(a=>a.user_id===session.user.id).map(a=>a.section) : []);
-    const see = (l)=> ALWAYS_VISIBLE_SECTIONS.includes(l) || adm || mine.has(l);
+    const see = (l)=> { const byRole = sectionAllowedByRole(role, l); return byRole !== null ? byRole : (ALWAYS_VISIBLE_SECTIONS.includes(l) || adm || mine.has(l)); };
     const views = NAV_SECTIONS.filter(s=>see(s.label)&&(!s.adminOnly||adm)).flatMap(s=>s.views.filter(v=>!ADMIN_ONLY_VIEWS.includes(v)||adm).map(v=>({ id:v, label:NAV_LABELS[v]||v, section:s.label })));
     return { followup, tickets, tasks, devTasks, onboarding, notes, ideas, views, can:{ ops:see("Operaciones"), devs:see("Devs") } };
   },[followup, tickets, tasks, devTasks, onboarding, notes, ideas, allowedSections, role, session]);
@@ -6545,7 +6547,7 @@ export default function SpicyFinanzas() {
       {view==="usuarios"&&isAdmin&&<UserPermissionsPanel users={allUsers} allowedSections={allowedSections} onRefresh={loadAll}/>}
       {view==="mytime"&&<MiTiempoView currentUserId={session.user.id}/>}
       {view==="timeadmin"&&isAdmin&&<ControlJornadaView allUsers={allUsers}/>}
-      {view==="crm"&&<CrmApp sb={sb} me={meUser} openId={pendingLink?.type==="crm"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)}/>}
+      {view==="crm"&&<CrmApp sb={sb} me={meUser} restricted={role==="vendedor"} openId={pendingLink?.type==="crm"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)}/>}
       {canSeeSection("Métricas")&&view.startsWith("metrics")&&<RevenueApp sb={sb} view={view} setView={setView} readOnly={!isAdmin} canSegment={canWriteOps(role)} canSpicy={canSeeSection("Admin Spicy")} onOpenFicha={setCliente360Id}/>}
       {canSeeSection("Admin Spicy")&&view.startsWith("adm_")&&<AdminApp view={view} actor={session.user.email} crmSb={canSeeSection("CRM")?sb:null} openUser={spicyOpen} onOpenUserHandled={()=>setSpicyOpen(null)} onOpenFicha={canSeeSection("Operaciones")?setCliente360Id:null}/>}
       {view==="notes"&&<NotesView openId={pendingLink?.type==="note"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} notes={notes} currentUserId={session.user.id} currentUserEmail={session.user.email} isAdmin={isAdmin} onRefresh={loadAll}/>}

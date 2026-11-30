@@ -304,3 +304,13 @@ describe("texto semanal y datos para la IA", () => {
     expect(a.deals.find((d) => d.empresa === "Cliente Uno").cliente.estado).toBe("Activo");
   });
 });
+
+describe("config de un vendedor (sin los números del equipo)", () => {
+  // Lo que le devuelve la base a un vendedor: sin MRR real, meta ni churn, y solo su nombre como vendedor.
+  const sanitized = (S) => { for (const k of ["mrrActual", "metaMrr", "metaMes", "churnPct"]) delete S.config[k]; S.config.sellers = ["Alejo"]; };
+  it("las pantallas de Hoy, Pipeline y Tareas siguen funcionando sin esos datos", () => {
+    const crm = make(sanitized);
+    expect(() => { crm.hoyData("Alejo"); crm.forecastRows(); crm.taskItems(true); crm.dueCounts("Alejo"); crm.clientsData(); }).not.toThrow();
+    expect(crm.sellersOrdered()).toEqual(["Alejo"]);
+  });
+});

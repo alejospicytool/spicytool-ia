@@ -20,18 +20,21 @@ export function diffState(prev, next) {
 }
 export const isEmptyDiff = (d) => !d.config && !d.dealsUpsert.length && !d.dealsDelete.length && !d.tasksUpsert.length && !d.tasksDelete.length;
 
+// La configuración se lee por crm_config_for_me(): igual para todos, salvo un vendedor, a quien la base le saca los números del equipo (MRR real, meta, churn)
+// y le deja como única opción de vendedor su propio nombre (supabase_crm_rol_vendedor.sql). Los negocios y tareas ya vienen filtrados por la base.
 export async function loadAll(sb) {
   const [c, d, t] = await Promise.all([
-    sb.from("crm_config").select("data,version").eq("id", 1).maybeSingle(),
+    sb.rpc("crm_config_for_me"),
     sb.from("crm_deals").select("id,data,version").order("created_at"),
     sb.from("crm_tasks").select("id,data,version").order("created_at"),
   ]);
   const error = c.error || d.error || t.error;
   if (error) throw error;
-  const versions = { config: c.data ? c.data.version : 0, deals: {}, tasks: {} };
+  const cfg = Array.isArray(c.data) ? c.data[0] : c.data; // la función devuelve una fila (o ninguna si todavía no hay config)
+  const versions = { config: cfg ? cfg.version : 0, deals: {}, tasks: {} };
   (d.data || []).forEach((r) => { versions.deals[r.id] = r.version; });
   (t.data || []).forEach((r) => { versions.tasks[r.id] = r.version; });
-  return { state: { config: c.data ? c.data.data : null, deals: (d.data || []).map((r) => r.data), tasks: (t.data || []).map((r) => r.data) }, versions };
+  return { state: { config: cfg ? cfg.data : null, deals: (d.data || []).map((r) => r.data), tasks: (t.data || []).map((r) => r.data) }, versions };
 }
 
 // Guarda un diff. Devuelve { versions } o { conflict: true } (hay que recargar).

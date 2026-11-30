@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ROLES, ROLE_HELP, canWriteOps, canDeleteOps } from "./roles.js";
+import { ROLES, ROLE_HELP, canWriteOps, canDeleteOps, isVendedor, VENDEDOR_SECTIONS, sectionAllowedByRole } from "./roles.js";
 
 describe("roles", () => {
   it("quién puede crear y editar: admin, dev y editor; el reader no", () => {
@@ -16,5 +16,15 @@ describe("roles", () => {
   });
   it("cada rol tiene su descripción", () => {
     for (const r of ROLES) expect(ROLE_HELP[r]).toBeTruthy();
+  });
+  it("el vendedor no escribe ni borra en las tablas de trabajo y solo ve Inicio y CRM", () => {
+    expect(canWriteOps("vendedor")).toBe(false); expect(canDeleteOps("vendedor")).toBe(false);
+    expect(isVendedor("vendedor")).toBe(true); expect(isVendedor("editor")).toBe(false);
+    expect(VENDEDOR_SECTIONS).toEqual(["Inicio", "CRM"]);
+    for (const l of ["Inicio", "CRM"]) expect(sectionAllowedByRole("vendedor", l)).toBe(true);
+    for (const l of ["Operaciones", "Devs", "Finanzas", "Métricas", "Notas", "Ideas", "Tiempo", "Admin Spicy", "Configuración"]) expect(sectionAllowedByRole("vendedor", l)).toBe(false);
+  });
+  it("para los demás roles no decide (se aplica la regla de siempre)", () => {
+    for (const r of ["admin", "dev", "editor", "reader", undefined, null]) expect(sectionAllowedByRole(r, "Operaciones")).toBeNull();
   });
 });

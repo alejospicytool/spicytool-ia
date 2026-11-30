@@ -66,7 +66,7 @@ export function HoyView({ crm, commit, open, sb, view, setView }) {
   return (
     <>
       <div className="crm-toolbar" style={{ marginBottom: 8 }}><select className="spicy-select" aria-label="Vendedor" value={(view && view.tseller) || ""} onChange={(e) => setView({ tseller: e.target.value })}><option value="">Todos los vendedores</option>{crm.sellersOrdered().map((x) => <option key={x}>{x}</option>)}</select></div>
-      <div className="crm-hoy-h"><h1>Hoy, {dn} {fmtDate(crm.today)}</h1><span>MRR real <b>{money(S.config.mrrActual)}</b></span>
+      <div className="crm-hoy-h"><h1>Hoy, {dn} {fmtDate(crm.today)}</h1>{S.config.mrrActual != null && <span>MRR real <b>{money(S.config.mrrActual)}</b></span>}
         <span>Proyectado a {monthLabel(mr.m)} <b>{money(mr.proj)}</b>{meta ? (mr.proj >= meta ? ", supera la meta" : ", faltan " + money(meta - mr.proj) + " para la meta") : ""}</span></div>
       {AI_ENABLED && <div className="crm-brief">
         {brief ? <><div dangerouslySetInnerHTML={{ __html: md(brief.text) }} /><button className="crm-btn sm" onClick={runBrief}>✦ Actualizar</button></>
@@ -389,7 +389,7 @@ export function ConfigView({ crm, commit }) {
       <section className="crm-panel"><h2>Mensajes de WhatsApp</h2><p className="crm-note">El botón de WhatsApp usa el mensaje de la próxima acción del deal; si no hay uno para esa acción, usa el general. Podés usar {"{nombre}"}, {"{empresa}"} y {"{vendedor}"}.</p>
         <div className="crm-lists">{(c.acciones || []).concat(["Recordatorio de pago", "_general"]).map((k) => (
           <label className="crm-f" key={k}>{k === "_general" ? "General" : k}<textarea className="spicy-input" defaultValue={(c.waTemplates || {})[k] || ""} key={(c.waTemplates || {})[k] || ""} onBlur={(e) => { if (e.target.value !== ((c.waTemplates || {})[k] || "")) edit((x) => { x.S.config.waTemplates = x.S.config.waTemplates || {}; x.S.config.waTemplates[k] = e.target.value; }); }} /></label>))}</div></section>
-      <section className="crm-panel"><h2>Listas</h2><p className="crm-note">Una opción por línea.</p>
+      <section className="crm-panel"><h2>Listas</h2><p className="crm-note">Una opción por línea. <b>Vendedores:</b> los usuarios con rol Vendedor (Usuarios) se suman solos y cada uno ve solo sus negocios y tareas. Un nombre escrito acá a mano no queda asociado a ningún usuario: solo lo ven los que ven todo el CRM. Quitá a quien ya no venda.</p>
         <div className="crm-lists">{list("sellers", "Vendedores")}{list("countries", "Países")}{list("types", "Tipos de cuenta")}{list("sources", "Orígenes")}{list("partners", "Partners")}{list("acciones", "Acciones rápidas")}{list("lostReasons", "Motivos de pérdida")}{list("churnReasons", "Motivos de baja")}</div></section>
     </>
   );

@@ -77,7 +77,9 @@ function useCrmData(sb, onToast, me) {
 
 // me: { email, first_name } de la persona logueada. Si es uno de los vendedores del CRM, Hoy, Tareas y Pipeline se abren filtrados por sus cosas
 // (puede elegir "Todos los vendedores" y esa elección se respeta durante la sesión).
-export default function CrmApp({ sb, me = null, openId = null, onOpenHandled = null }) {
+// restricted: rol vendedor. La base ya le entrega solo sus negocios y tareas y una config sin los números del equipo; acá además se esconden las pestañas
+// que hablan del equipo (Forecast con meta y MRR real, Configuración).
+export default function CrmApp({ sb, me = null, restricted = false, openId = null, onOpenHandled = null }) {
   const [toastMsg, setToastMsg] = useState("");
   const toastTimer = useRef(null);
   const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToastMsg(""), 2800); }, []);
@@ -140,7 +142,8 @@ export default function CrmApp({ sb, me = null, openId = null, onOpenHandled = n
   if (status === "empty") return <div style={{ padding: "4rem 1rem", textAlign: "center", color: "#888", fontSize: 14 }}>Todavía no hay datos cargados en el CRM. Hay que importarlos (scripts/crm-import.py).</div>;
 
   const dc = crm.dueCounts(viewEff.tseller), n = dc.v + dc.h;
-  const tabs = [["hoy", "Hoy"], ["pipeline", "Pipeline"], ["tareas", "Tareas"], ["clientes", "Clientes"], ["forecast", "Forecast"], ["config", "Configuración"]];
+  const tabs = [["hoy", "Hoy"], ["pipeline", "Pipeline"], ["tareas", "Tareas"], ["clientes", "Clientes"], ...(restricted ? [] : [["forecast", "Forecast"], ["config", "Configuración"]])];
+  const tab = restricted && (view.tab === "forecast" || view.tab === "config") ? "hoy" : view.tab; // una pestaña guardada de antes, que el vendedor ya no tiene
   const chip = saveState === "saving" ? ["busy", "Guardando…"] : saveState === "error" ? ["err", "No se pudo guardar"] : ["ok", "Guardado"];
   const common = { crm, commit, open, toast, sb };
   const handleNudgeOpen = () => { const x = nudge; setNudge(null); if (x.k === "deal") open.deal(x.id); else open.task(x.id); };
@@ -151,17 +154,17 @@ export default function CrmApp({ sb, me = null, openId = null, onOpenHandled = n
       <div className="crm-top">
         <div className="crm-title">CRM comercial<small>Spicytool</small></div>
         <nav className="crm-tabs" role="tablist">{tabs.map((t) => (
-          <button key={t[0]} className="crm-tab" role="tab" aria-selected={view.tab === t[0]} onClick={() => setTab(t[0])}>{t[1]}{t[0] === "tareas" && n > 0 && <span className={"crm-badge" + (dc.v ? " late" : "")}>{n}</span>}</button>))}</nav>
+          <button key={t[0]} className="crm-tab" role="tab" aria-selected={tab === t[0]} onClick={() => setTab(t[0])}>{t[1]}{t[0] === "tareas" && n > 0 && <span className={"crm-badge" + (dc.v ? " late" : "")}>{n}</span>}</button>))}</nav>
         <span className="crm-save" data-state={chip[0]} aria-live="polite">{chip[1]}</span>
         {AI_ENABLED && <button className="crm-ai-btn" onClick={() => { setAiOpen(true); try { sessionStorage.setItem("crm-ai-open", "1"); } catch { /* sin storage */ } }}><i>✦</i>Asistente</button>}
       </div>
 
-      {view.tab === "hoy" && <HoyView {...common} view={viewEff} setView={setView} />}
-      {view.tab === "pipeline" && <PipelineView {...common} view={viewEff} setView={setView} setTab={setTab} />}
-      {view.tab === "tareas" && <TasksView {...common} view={viewEff} setView={setView} />}
-      {view.tab === "clientes" && <ClientsView {...common} />}
-      {view.tab === "forecast" && <ForecastView {...common} setTab={setTab} />}
-      {view.tab === "config" && <ConfigView {...common} />}
+      {tab === "hoy" && <HoyView {...common} view={viewEff} setView={setView} />}
+      {tab === "pipeline" && <PipelineView {...common} view={viewEff} setView={setView} setTab={setTab} />}
+      {tab === "tareas" && <TasksView {...common} view={viewEff} setView={setView} />}
+      {tab === "clientes" && <ClientsView {...common} />}
+      {tab === "forecast" && <ForecastView {...common} setTab={setTab} />}
+      {tab === "config" && <ConfigView {...common} />}
 
       {stack.map((d) => {
         if (d.type === "deal") return <DealDialog key={d.key} {...common} id={d.id} stage={d.stage} preset={d.preset} prefill={d.prefill} focusCalif={d.focusCalif} onClose={pop} openTask={(id, dealId, preset) => open.task(id, dealId, preset)} />;

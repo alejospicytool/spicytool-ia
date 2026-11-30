@@ -1,0 +1,26 @@
+# Rol Vendedor del CRM (30/11/2026)
+
+## Cómo darle acceso a un vendedor
+1. **Supabase → Authentication → Users → Add user**: su mail y una contraseña (se la pasás por fuera).
+2. **Backoffice → Usuarios → Agregar usuario**: nombre, apellido, mail y rol **vendedor**.
+   El nombre es importante: así se asocian sus negocios con él (sin acentos ni mayúsculas; si hay dos personas con el mismo nombre no se puede distinguir).
+3. Se suma solo a la lista de vendedores del CRM. Ya puede entrar.
+
+## Qué ve y qué no
+- Solo **Inicio** y **CRM** en el menú. Todo lo demás (tickets, tareas, onboarding, seguimiento, notas, ideas, finanzas, métricas…) está cerrado también en la base.
+- En el CRM ve y edita **solo los negocios y tareas que creó o que tienen su nombre en "vendedor"**. Es una regla de la base de datos (RLS), no un filtro de pantalla.
+- No ve **Forecast** ni **Configuración**, ni el MRR real / meta / churn del equipo. Los números que ve se calculan solo con lo suyo.
+- En "Vendedor" de un negocio solo puede elegirse a sí mismo.
+- Si se asigna un negocio a otro vendedor, lo sigue viendo (porque lo creó); si le asignan uno que creó otro, lo ve desde ese momento.
+
+## Cómo está armado (supabase_crm_rol_vendedor.sql)
+- `crm_deals.created_by` / `crm_tasks.created_by` (default `auth.uid()`), y un trigger que guarda `data.vendedorId` = el usuario cuyo nombre coincide con `data.vendedor`. Lo recalcula en cada guardado (no se puede falsear) y cubre cualquier camino de carga.
+- Política `crm_row_visible(data, created_by)` en deals y tareas: los demás roles ven todo como antes; el vendedor solo lo creado o asignado a él.
+- `crm_config` solo se lee por la función `crm_config_for_me()` (al vendedor le saca `mrrActual`, `metaMrr`, `metaMes`, `churnPct` y deja solo su nombre en `sellers`).
+- Políticas restrictivas "Vendedor: sin acceso" en las tablas de trabajo.
+- Trigger en `user_roles`: quien pasa a vendedor se suma a `config.sellers`. Si deja de serlo, el nombre queda hasta que un admin lo quite en CRM → Configuración → Listas.
+- Hernán, Alejo y Santiago (los vendedores de antes) siguen con su rol y ven todo el CRM. Sus negocios quedaron asociados a sus usuarios; si alguno pasa a rol vendedor, verá solo lo suyo.
+
+## Pendiente conocido
+- Si un usuario cambia su nombre, los negocios que ya tenía quedan con el nombre viejo y dejan de asociarse a él al próximo guardado (los que creó él los sigue viendo).
+- Los avisos de Google Calendar y de push no cambian.

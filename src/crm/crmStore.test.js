@@ -88,10 +88,19 @@ describe("persist", () => {
 describe("loadAll", () => {
   it("arma el estado y el mapa de versiones", async () => {
     const mkQ = (res) => { const q = { select: () => q, eq: () => q, order: () => q, maybeSingle: () => Promise.resolve(res), then: (a, b) => Promise.resolve(res).then(a, b) }; return q; };
-    const sb = { from: (t) => mkQ(t === "crm_config" ? { data: { data: { a: 1 }, version: 4 }, error: null } : { data: [{ id: "x", data: { id: "x" }, version: 2 }], error: null }) };
+    const sb = { rpc: (fn) => { expect(fn).toBe("crm_config_for_me"); return Promise.resolve({ data: [{ data: { a: 1 }, version: 4 }], error: null }); }, from: (t) => { expect(t).not.toBe("crm_config"); return mkQ({ data: [{ id: "x", data: { id: "x" }, version: 2 }], error: null }); } };
     const r = await loadAll(sb);
     expect(r.state.config).toEqual({ a: 1 });
     expect(r.state.deals).toEqual([{ id: "x" }]);
     expect(r.versions).toEqual({ config: 4, deals: { x: 2 }, tasks: { x: 2 } });
+  });
+  it("sin configuración todavía: config null y versión 0", async () => {
+    const q = { select: () => q, order: () => q, then: (a, b) => Promise.resolve({ data: [], error: null }).then(a, b) };
+    const r = await loadAll({ rpc: () => Promise.resolve({ data: [], error: null }), from: () => q });
+    expect(r.state.config).toBeNull(); expect(r.versions.config).toBe(0);
+  });
+  it("si falla la función de config, falla la carga", async () => {
+    const q = { select: () => q, order: () => q, then: (a, b) => Promise.resolve({ data: [], error: null }).then(a, b) };
+    await expect(loadAll({ rpc: () => Promise.resolve({ data: null, error: new Error("sin permiso") }), from: () => q })).rejects.toThrow("sin permiso");
   });
 });
