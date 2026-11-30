@@ -15,6 +15,8 @@ import { makeGoogle } from "./googleCalendar.js";
 import { makeCalendarStore } from "./calendarStore.js";
 import { makeCalendarSync } from "./calendarSync.js";
 import { makeFollowupSync } from "./followupSync.js";
+import { makeWebPush } from "./webPush.js";
+import { makePushNotifier } from "./pushNotify.js";
 import { STANDARD_PRICES } from "./prices.js";
 import { COUPONS } from "./coupons.js";
 
@@ -70,4 +72,11 @@ const followup = makeFollowupSync({ store: supaStore, onChanged: () => { if (cal
 if (followup.configured) { followup.startSchedule(); followup.sync().catch((e) => console.error("Seguimiento → tareas (arranque):", e && e.message)); }
 console.log(`Seguimiento → tareas: ${followup.configured ? "activo" : "SIN configurar (falta SUPABASE_SERVICE_ROLE_KEY)"}`);
 
-createApp({ queries, authenticate: makeAuthenticator(), authenticateUser: makeUserAuthenticator(), calendar, followup, appUrl, billing, companies, users, audit, kapso, support, prices: STANDARD_PRICES }).listen(port, "127.0.0.1", () => console.log(`Backoffice API escuchando en 127.0.0.1:${port}`));
+// Avisos push (te asignaron un ticket / tarea). Necesita VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY (se generan una vez con: node generar-claves-push.mjs) y SUPABASE_SERVICE_ROLE_KEY.
+// VAPID_SUBJECT (opcional) es un contacto: por defecto la dirección del backoffice. Si faltan las claves, los avisos quedan apagados y el resto funciona igual.
+const webpush = makeWebPush({ publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY, subject: process.env.VAPID_SUBJECT || appUrl });
+const push = makePushNotifier({ store: supaStore, webpush, appUrl });
+if (push.configured) push.startSchedule();
+console.log(`Avisos push: ${push.configured ? "activos" : "SIN configurar (faltan VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY)"}`);
+
+createApp({ queries, authenticate: makeAuthenticator(), authenticateUser: makeUserAuthenticator(), calendar, followup, push, appUrl, billing, companies, users, audit, kapso, support, prices: STANDARD_PRICES }).listen(port, "127.0.0.1", () => console.log(`Backoffice API escuchando en 127.0.0.1:${port}`));

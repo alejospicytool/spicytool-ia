@@ -8,7 +8,7 @@ const int = (v, def, min, max) => { const n = Math.floor(Number(v)); return Numb
 const text = (v) => String(v ?? "").slice(0, 100);
 const flag = (v) => v === "1" || v === "true";
 
-export function createApp({ queries, authenticate, authenticateUser = null, calendar = null, followup = null, appUrl = "https://backoffice.wearespicy.net", billing, companies, users, audit, kapso = null, support = null, prices = [], log = console.error }) {
+export function createApp({ queries, authenticate, authenticateUser = null, calendar = null, followup = null, push = null, appUrl = "https://backoffice.wearespicy.net", billing, companies, users, audit, kapso = null, support = null, prices = [], log = console.error }) {
   const app = express();
   app.disable("x-powered-by");
   app.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
@@ -57,6 +57,33 @@ export function createApp({ queries, authenticate, authenticateUser = null, cale
     });
     fu.post("/sync", async (req, res, next) => { try { res.json({ ok: true, ...(await followup.sync()) }); } catch (e) { next(e); } });
     app.use("/api/admin/followup", fu);
+  }
+
+  // Avisos push: cada persona activa / desactiva los suyos en cada dispositivo. Todo va con la sesión de quien lo pide: nadie toca la suscripción de otro.
+  if (push) {
+    const pr = express.Router();
+    pr.use(express.json({ limit: "4kb" }));
+    pr.use(async (req, res, next) => {
+      try {
+        const user = authenticateUser ? await authenticateUser(req.headers.authorization) : null;
+        if (!user) return res.status(401).json({ error: "No autorizado" });
+        req.pushUser = user;
+        next();
+      } catch (e) { next(e); }
+    });
+    const wrap = (h) => async (req, res, next) => { try { await h(req, res); } catch (e) { next(e); } };
+    // La clave pública la necesita el navegador para suscribirse; si el servidor no tiene claves, "configured" es false y la pantalla lo avisa.
+    pr.get("/key", wrap(async (req, res) => res.json({ configured: push.configured, publicKey: push.publicKey })));
+    pr.post("/subscribe", wrap(async (req, res) => {
+      if (!push.configured) return res.status(503).json({ code: "PUSH_NO_CONFIGURADO", message: "Los avisos todavía no están configurados en el servidor." });
+      const sub = push.clean(req.body && req.body.subscription);
+      if (!sub) return res.status(400).json({ code: "SUSCRIPCION_INVALIDA", message: "El navegador mandó una suscripción que no se puede usar." });
+      await push.subscribe(req.pushUser.id, sub, String(req.headers["user-agent"] || ""));
+      res.json({ ok: true });
+    }));
+    pr.post("/unsubscribe", wrap(async (req, res) => { await push.unsubscribe(req.pushUser.id, String((req.body && req.body.endpoint) || "")); res.json({ ok: true }); }));
+    pr.post("/test", wrap(async (req, res) => res.json(await push.sendTest(req.pushUser.id))));
+    app.use("/api/admin/push", pr);
   }
 
   app.use("/api/admin", async (req, res, next) => {

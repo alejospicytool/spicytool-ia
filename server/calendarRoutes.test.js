@@ -118,3 +118,53 @@ describe("ruta de Seguimiento → tareas", () => {
     expect(await res.json()).toMatchObject({ ok: true, created: 2, closed: 1 });
   });
 });
+
+describe("rutas de avisos push", () => {
+  const good = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "P", auth: "A" } };
+  const push = {
+    configured: true, publicKey: "PUBKEY",
+    clean: vi.fn((s) => (s && s.endpoint && s.endpoint.startsWith("https://fcm.googleapis.com") ? s : null)),
+    subscribe: vi.fn(async () => {}), unsubscribe: vi.fn(async () => {}), sendTest: vi.fn(async () => ({ ok: true, sent: 1, devices: 1 })),
+  };
+  let srv, url;
+  beforeAll(async () => {
+    const app = createApp({ queries: {}, authenticate, authenticateUser, push, appUrl: "https://app.test/", billing: {}, companies: {}, users: {}, audit: {}, log: () => {} });
+    await new Promise((r) => { srv = app.listen(0, "127.0.0.1", r); });
+    url = `http://127.0.0.1:${srv.address().port}`;
+  });
+  afterAll(() => new Promise((r) => srv.close(r)));
+  const post = (path, body, token = "user") => fetch(url + "/api/admin/push" + path, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body || {}) });
+
+  it("sin sesión: 401 en todas", async () => {
+    for (const [p, m] of [["/key", "GET"], ["/subscribe", "POST"], ["/unsubscribe", "POST"], ["/test", "POST"]]) {
+      expect((await fetch(url + "/api/admin/push" + p, { method: m })).status).toBe(401);
+    }
+    expect(push.subscribe).not.toHaveBeenCalled();
+  });
+  it("da la clave pública a quien tiene sesión", async () => {
+    const r = await (await fetch(url + "/api/admin/push/key", { headers: { Authorization: "Bearer user" } })).json();
+    expect(r).toEqual({ configured: true, publicKey: "PUBKEY" });
+  });
+  it("suscribe SOLO a nombre de quien pide (no se puede mandar otro usuario) y rechaza lo inválido", async () => {
+    expect((await post("/subscribe", { subscription: good, userId: "otro" })).status).toBe(200);
+    expect(push.subscribe).toHaveBeenCalledWith("u-ticiana", good, expect.any(String));
+    expect((await post("/subscribe", { subscription: { endpoint: "http://169.254.169.254/x", keys: {} } })).status).toBe(400);
+    expect(push.subscribe).toHaveBeenCalledTimes(1);
+  });
+  it("desuscribe solo lo de quien pide, y prueba solo sus dispositivos", async () => {
+    expect((await post("/unsubscribe", { endpoint: good.endpoint })).status).toBe(200);
+    expect(push.unsubscribe).toHaveBeenCalledWith("u-ticiana", good.endpoint);
+    expect(await (await post("/test")).json()).toEqual({ ok: true, sent: 1, devices: 1 });
+    expect(push.sendTest).toHaveBeenCalledWith("u-ticiana");
+  });
+  it("si el servidor no tiene claves, suscribir responde 503 claro", async () => {
+    const off = { ...push, configured: false, publicKey: null };
+    const app = createApp({ queries: {}, authenticate, authenticateUser, push: off, appUrl: "https://app.test/", billing: {}, companies: {}, users: {}, audit: {}, log: () => {} });
+    let s2; await new Promise((r) => { s2 = app.listen(0, "127.0.0.1", r); });
+    try {
+      const res = await fetch(`http://127.0.0.1:${s2.address().port}/api/admin/push/subscribe`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer user" }, body: JSON.stringify({ subscription: good }) });
+      expect(res.status).toBe(503);
+      expect((await res.json()).code).toBe("PUSH_NO_CONFIGURADO");
+    } finally { await new Promise((r) => s2.close(r)); }
+  });
+});

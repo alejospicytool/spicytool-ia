@@ -24,6 +24,8 @@ import { configureAdminApi, probeAdminApi, listCompanies } from "./admin/adminAp
 import ErrorBoundary from "./ErrorBoundary.jsx";
 import ConfirmHost from "./ConfirmHost.jsx";
 import CalendarConnect from "./calendar/CalendarConnect.jsx";
+import PushToggle from "./push/PushToggle.jsx";
+import { configurePushApi } from "./push/pushApi.js";
 import { configureCalendarApi, requestCalendarSync } from "./calendar/calendarApi.js";
 import { configureFollowupApi, syncFollowupTasks } from "./seguimiento/followupApi.js";
 import HoyCard from "./inicio/HoyCard.jsx";
@@ -48,6 +50,9 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 configureAdminApi(async () => (await sb.auth.getSession()).data.session?.access_token || null);
 configureCalendarApi(async () => (await sb.auth.getSession()).data.session?.access_token || null);
 configureFollowupApi(async () => (await sb.auth.getSession()).data.session?.access_token || null);
+configurePushApi(async () => (await sb.auth.getSession()).data.session?.access_token || null);
+// Quién está logueado: se anota en cada asignación (assigned_by) para no avisarle por push de algo que asignó él mismo.
+const actorId = async () => (await sb.auth.getSession()).data.session?.user?.id || null;
 
 // ── SpicyTool Brand ────────────────────────────────────────────────────────
 const ST_RED    = "#EF3E3E";
@@ -2537,7 +2542,7 @@ function AssigneesPicker({ entityType, entityId, assignees, allUsers, onChange }
 
   async function add(userId) {
     if (!userId) return;
-    await sb.from("entity_assignees").insert({ id:"ea_"+Date.now()+"_"+Math.random().toString(36).slice(2,6), entity_type:entityType, entity_id:entityId, user_id:userId });
+    await sb.from("entity_assignees").insert({ id:"ea_"+Date.now()+"_"+Math.random().toString(36).slice(2,6), entity_type:entityType, entity_id:entityId, user_id:userId, assigned_by: await actorId() });
     onChange();
   }
   async function remove(userId) {
@@ -3012,7 +3017,8 @@ function TicketsView({ tickets, statusHistory, allUsers, currentUserEmail, curre
     await ensureClientLink(form.client_company_id, form.client_name.trim());
     await sb.from("ticket_status_history").insert({ id:newLocalId("tsh"), ticket_id:id, status, changed_by:currentUserEmail });
     if (form.assigneeIds.length) {
-      await sb.from("entity_assignees").insert(form.assigneeIds.map(userId=>({ id:"ea_"+Date.now()+"_"+Math.random().toString(36).slice(2,6), entity_type:"ticket", entity_id:id, user_id:userId })));
+      const by = await actorId();
+      await sb.from("entity_assignees").insert(form.assigneeIds.map(userId=>({ id:"ea_"+Date.now()+"_"+Math.random().toString(36).slice(2,6), entity_type:"ticket", entity_id:id, user_id:userId, assigned_by:by })));
     }
     const failed = [];
     for (const f of form.files) {
@@ -3381,7 +3387,8 @@ function DevTasksView({ devTasks, statusHistory, allUsers, currentUserEmail, cur
     });
     await sb.from("dev_task_status_history").insert({ id:"dth_"+Date.now(), dev_task_id:id, stage, changed_by:currentUserEmail });
     if (form.assigneeIds.length) {
-      await sb.from("entity_assignees").insert(form.assigneeIds.map(userId=>({ id:"ea_"+Date.now()+"_"+Math.random().toString(36).slice(2,6), entity_type:"dev_task", entity_id:id, user_id:userId })));
+      const by = await actorId();
+      await sb.from("entity_assignees").insert(form.assigneeIds.map(userId=>({ id:"ea_"+Date.now()+"_"+Math.random().toString(36).slice(2,6), entity_type:"dev_task", entity_id:id, user_id:userId, assigned_by:by })));
     }
     setSaving(false);
     setForm({ title:"", description:"", assigneeIds:currentUserId?[currentUserId]:[] });
@@ -3884,7 +3891,8 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
       description: form.description.trim() || null,
     });
     if (form.assigneeIds.length) {
-      await sb.from("entity_assignees").insert(form.assigneeIds.map(userId=>({ id:"ea_"+Date.now()+"_"+Math.random().toString(36).slice(2,6), entity_type:"task", entity_id:id, user_id:userId })));
+      const by = await actorId();
+      await sb.from("entity_assignees").insert(form.assigneeIds.map(userId=>({ id:"ea_"+Date.now()+"_"+Math.random().toString(36).slice(2,6), entity_type:"task", entity_id:id, user_id:userId, assigned_by:by })));
     }
     setSaving(false);
     setForm(emptyForm());
@@ -6337,7 +6345,7 @@ export default function SpicyFinanzas() {
           })}
         </nav>
 
-        <div style={{ borderTop:"1px solid rgba(255,255,255,0.08)" }}><CalendarConnect variant="sidebar"/></div>
+        <div style={{ borderTop:"1px solid rgba(255,255,255,0.08)" }}><CalendarConnect variant="sidebar"/><PushToggle/></div>
         <div className="spicy-user">
           <div className="spicy-avatar">{userInitials}</div>
           <div style={{ flex:1,minWidth:0 }}>

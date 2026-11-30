@@ -56,6 +56,15 @@ export function makeCalendarStore({ serviceKey, url = SUPABASE_URL, fetchImpl = 
       await rest("DELETE", `entity_assignees?entity_type=eq.task&entity_id=eq.${enc(taskId)}`);
       await rest("POST", "entity_assignees", { body: { id: `ea_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, entity_type: "task", entity_id: taskId, user_id: userId }, prefer: "return=minimal" });
     },
+    // Avisos push (server/pushNotify.js)
+    async listSubscriptions(userIds) { return (await rest("GET", `push_subscriptions?select=endpoint,user_id,p256dh,auth${userIds ? `&user_id=in.(${userIds.map(enc).join(",")})` : ""}`)) || []; },
+    saveSubscription: (s) => upsert("push_subscriptions", { endpoint: s.endpoint, user_id: s.userId, p256dh: s.p256dh, auth: s.auth, user_agent: s.userAgent ? String(s.userAgent).slice(0, 200) : null }, "endpoint"),
+    deleteSubscription: (endpoint, userId = null) => rest("DELETE", `push_subscriptions?endpoint=eq.${enc(endpoint)}${userId ? `&user_id=eq.${enc(userId)}` : ""}`),
+    async listRecentAssignments(sinceISO) { return (await rest("GET", `entity_assignees?select=id,entity_type,entity_id,user_id,assigned_by,created_at&created_at=gte.${enc(sinceISO)}&order=created_at.asc&limit=500`)) || []; },
+    async listPushSent(ids) { if (!ids.length) return []; return ((await rest("GET", `push_sent?select=id&id=in.(${ids.map(enc).join(",")})`)) || []).map((r) => r.id); },
+    async markPushSent(ids) { if (ids.length) await rest("POST", "push_sent?on_conflict=id", { body: ids.map((id) => ({ id })), prefer: "resolution=ignore-duplicates,return=minimal" }); },
+    cleanPushSent: (beforeISO) => rest("DELETE", `push_sent?sent_at=lt.${enc(beforeISO)}`),
+    async listTitles(table, ids) { if (!ids.length) return []; const cols = table === "tasks" ? "id,title,source" : table === "tickets" ? "id,title,category" : "id,title"; return (await rest("GET", `${table}?select=${cols}&id=in.(${ids.map(enc).join(",")})`)) || []; },
     async listPeople() { return (await rest("GET", "user_roles?select=user_id,email,first_name")) || []; },
   };
 }

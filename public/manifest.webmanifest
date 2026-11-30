@@ -1,0 +1,13 @@
+{
+  "name": "Backoffice Spicy",
+  "short_name": "Spicy",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F7F7F8",
+  "theme_color": "#EF3E3E",
+  "icons": [
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/favicon.png", "sizes": "256x256", "type": "image/png" }
+  ]
+}
