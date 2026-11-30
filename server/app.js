@@ -8,7 +8,7 @@ const int = (v, def, min, max) => { const n = Math.floor(Number(v)); return Numb
 const text = (v) => String(v ?? "").slice(0, 100);
 const flag = (v) => v === "1" || v === "true";
 
-export function createApp({ queries, authenticate, authenticateUser = null, calendar = null, appUrl = "https://backoffice.wearespicy.net", billing, companies, users, audit, kapso = null, support = null, prices = [], log = console.error }) {
+export function createApp({ queries, authenticate, authenticateUser = null, calendar = null, followup = null, appUrl = "https://backoffice.wearespicy.net", billing, companies, users, audit, kapso = null, support = null, prices = [], log = console.error }) {
   const app = express();
   app.disable("x-powered-by");
   app.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
@@ -42,6 +42,21 @@ export function createApp({ queries, authenticate, authenticateUser = null, cale
     // Concilia todo (tareas y pasos de todas las personas conectadas). El front lo pide después de guardar; no espera el resultado.
     cal.post("/sync", wrap(async (req, res) => { const s = await calendar.reconcile(); res.json({ ok: true, ...s }); }));
     app.use("/api/admin/calendar", cal);
+  }
+
+  // Seguimiento de clientes → tareas: lo dispara cualquier persona con sesión después de guardar algo en Seguimiento, para que la tarea aparezca (o se finalice) al instante.
+  // La regla vive en el servidor (server/followupSync.js); el pedido no manda ningún dato, solo pide "conciliar".
+  if (followup) {
+    const fu = express.Router();
+    fu.use(async (req, res, next) => {
+      try {
+        const user = authenticateUser ? await authenticateUser(req.headers.authorization) : null;
+        if (!user) return res.status(401).json({ error: "No autorizado" });
+        next();
+      } catch (e) { next(e); }
+    });
+    fu.post("/sync", async (req, res, next) => { try { res.json({ ok: true, ...(await followup.sync()) }); } catch (e) { next(e); } });
+    app.use("/api/admin/followup", fu);
   }
 
   app.use("/api/admin", async (req, res, next) => {

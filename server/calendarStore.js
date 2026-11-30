@@ -1,4 +1,4 @@
-// Acceso a Supabase (REST) para el calendario, con la clave de servicio (SUPABASE_SERVICE_ROLE_KEY): solo el servidor la tiene.
+// Acceso a Supabase (REST) para el calendario y para las tareas que se crean solas desde Seguimiento, con la clave de servicio (SUPABASE_SERVICE_ROLE_KEY): solo el servidor la tiene.
 // Las tablas calendar_connections / calendar_links no tienen políticas, así que solo esta clave puede tocarlas.
 import { SUPABASE_URL } from "./auth.js";
 
@@ -45,6 +45,17 @@ export function makeCalendarStore({ serviceKey, url = SUPABASE_URL, fetchImpl = 
     async listCrmTasks() { return ((await rest("GET", "crm_tasks?select=id,data")) || []).map((r) => r.data); },
     async listCrmDeals() { return ((await rest("GET", "crm_deals?select=id,data")) || []).map((r) => r.data); },
     async getCrmStages() { const r = await rest("GET", "crm_config?select=data&id=eq.1"); return ((r && r[0] && r[0].data && r[0].data.stages) || []); },
+    // Seguimiento de clientes → tareas (server/followupSync.js)
+    async listFollowup() { return (await rest("GET", "client_followup?select=company_id,company_name,contact_name,contact_phone,responsable_id,frecuencia_dias,semaforo,semaforo_motivo,proximo_toque,ultimo_toque,baja_en,created_at")) || []; },
+    async listFollowupTasks() { return (await rest("GET", "tasks?select=id,title,stage,start_date,end_date,source_ref&source=eq.followup")) || []; },
+    // Si el id ya existe no hace nada (así dos corridas a la vez nunca duplican).
+    insertTaskIfNew: (task) => rest("POST", "tasks?on_conflict=id", { body: task, prefer: "resolution=ignore-duplicates,return=minimal" }),
+    patchTask: (id, patch) => rest("PATCH", `tasks?id=eq.${enc(id)}`, { body: patch, prefer: "return=minimal" }),
+    // Deja a UNA persona como asignada de la tarea (reemplaza a las anteriores).
+    async setTaskAssignee(taskId, userId) {
+      await rest("DELETE", `entity_assignees?entity_type=eq.task&entity_id=eq.${enc(taskId)}`);
+      await rest("POST", "entity_assignees", { body: { id: `ea_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, entity_type: "task", entity_id: taskId, user_id: userId }, prefer: "return=minimal" });
+    },
     async listPeople() { return (await rest("GET", "user_roles?select=user_id,email,first_name")) || []; },
   };
 }

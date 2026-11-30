@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useSyncExternalStore, createContext, useContext } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { ONBOARDING_STAGES, ONBOARDING_LEAD_SOURCES, ONBOARDING_PAYMENT_STATUS, calcularEstado, calcularAvance, diasEntre, ESTADO_BADGE, companyOption, defaultCompanySearch, pasosParaHacer, pasoParaHoy, esMio, notaPasoHecho, PASO_VACIO, armarPausa, armarRetomar, diasRegistroActivos } from "./onboardingLogic.js";
-import { PasoLinea, PasoEditor, PasosHoyCard, PausaLinea, PausaEditor } from "./onboardingPaso.jsx";
+import { PasoLinea, PasoEditor, PausaLinea, PausaEditor } from "./onboardingPaso.jsx";
 import {
   formatClock, formatHM, formatHours, formatDiffHours, baDateISO, addDaysISO, weekRangeISO, monthRangeISO,
   baTimeToISO, formatTimeBA, formatDateBA, formatDateTimeBA, formatISODateShort, weekdayShort, estadoUI, liveSeconds,
@@ -25,6 +25,10 @@ import ErrorBoundary from "./ErrorBoundary.jsx";
 import ConfirmHost from "./ConfirmHost.jsx";
 import CalendarConnect from "./calendar/CalendarConnect.jsx";
 import { configureCalendarApi, requestCalendarSync } from "./calendar/calendarApi.js";
+import { configureFollowupApi, syncFollowupTasks } from "./seguimiento/followupApi.js";
+import HoyCard from "./inicio/HoyCard.jsx";
+import { useCrmItems } from "./inicio/useCrmItems.js";
+import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda } from "./inicio/inicioLogic.js";
 import { meFirstById, meFirstName } from "./meFirst.js";
 import { askConfirm } from "./confirmStore.js";
 import { canWriteOps, canDeleteOps, ROLE_HELP } from "./roles.js";
@@ -43,6 +47,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 // Admin Spicy habla con el backend del servidor usando el token de esta sesión.
 configureAdminApi(async () => (await sb.auth.getSession()).data.session?.access_token || null);
 configureCalendarApi(async () => (await sb.auth.getSession()).data.session?.access_token || null);
+configureFollowupApi(async () => (await sb.auth.getSession()).data.session?.access_token || null);
 
 // ── SpicyTool Brand ────────────────────────────────────────────────────────
 const ST_RED    = "#EF3E3E";
@@ -2269,7 +2274,7 @@ function fmtDuration(ms) {
 // ── Inicio (landing personal) ───────────────────────────────────────────────
 const INICIO_LAST_VISIT_KEY = "spicy_inicio_last_visit";
 
-function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory, devTaskHistory, comments, currentUserEmail, canSeeOperaciones, canSeeDevs, setView, followup=[], meId=null, onboarding=[], me=null, onOpenOnboarding=()=>{} }) {
+function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory, devTaskHistory, comments, currentUserEmail, canSeeOperaciones, canSeeDevs, setView, followup=[], meId=null, onboarding=[], me=null, sb=null, canSeeCrm=false, onOpenItem=()=>{} }) {
   // Se lee la visita anterior UNA sola vez (antes de pisarla) para poder marcar
   // qué cambió desde la última vez que el usuario entró a Inicio.
   const [lastVisit] = useState(() => {
@@ -2301,6 +2306,19 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
     .map(t=>({ t, last: lastActivityFor("task", t.id, [], "", t.created_at) }))
     .sort((a,b)=>b.last.localeCompare(a.last));
 
+  // "Para hacer hoy": lo vencido y lo de hoy de esta persona, de todas las secciones, en una sola lista.
+  const todayISO = baDateISO();
+  const hoyD = new Date();
+  const pasosMios = canSeeOperaciones ? pasosParaHacer(onboarding, hoyD, r=>esMio(r, me)) : [];
+  const crmItems = useCrmItems(sb, me, canSeeCrm);
+  const agenda = buildAgenda({
+    bloqueantes: canSeeOperaciones ? agendaBloqueantes(myOpenTickets) : [],
+    tareas: canSeeOperaciones ? agendaTareas(myOpenTasks, todayISO) : [],
+    onboarding: agendaOnboarding(pasosMios, todayISO),
+    crm: canSeeCrm ? agendaCrm(crmItems, todayISO) : [],
+  });
+  const equipoOnb = canSeeOperaciones ? Math.max(0, pasosParaHacer(onboarding, hoyD).length - pasosMios.length) : 0;
+
   const isNew = (last) => lastVisit && last > lastVisit;
   const catInfo = (key) => TICKET_CATEGORIES.find(c=>c.key===key);
   const total = ticketRows.length + devTaskRows.length + taskRows.length;
@@ -2316,10 +2334,7 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
       </div>
 
       {canSeeOperaciones && <SeguimientoBanner rows={followup} userId={meId} onOpen={()=>setView("seguimiento")}/>}
-      {canSeeOperaciones && (()=>{
-        const hoyD = new Date(), mios = pasosParaHacer(onboarding, hoyD, r=>esMio(r, me));
-        return <PasosHoyCard mios={mios} delEquipo={pasosParaHacer(onboarding, hoyD).length - mios.length} hoy={hoyD} onOpen={onOpenOnboarding} onOpenAll={()=>setView("onboarding")}/>;
-      })()}
+      {(canSeeOperaciones||canSeeCrm) && <HoyCard agenda={agenda} equipoOnboarding={equipoOnb} onOpen={onOpenItem}/>}
 
       <div style={{ display:"flex",gap:16,flexWrap:"wrap" }}>
         {canSeeOperaciones && (
@@ -4127,6 +4142,13 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
               <WorkOnButton entityType="task" entityId={detail.id}/>
               <TaskTimeInfo entityType="task" entityId={detail.id}/>
             </div>
+
+            {detail.source==="followup" && (
+              <div style={{ display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",background:"#EEF4FF",border:"1px solid #C7D8FB",borderRadius:10,padding:"8px 12px",fontSize:12,color:"#2B4C8C" }}>
+                <span style={{ flex:1,minWidth:200 }}>Se creó sola desde <b>Seguimiento de clientes</b>. Se finaliza cuando registrás el contacto ahí.</span>
+                <button type="button" className="spicy-btn-secondary" style={{ padding:"4px 10px",fontSize:12 }} onClick={()=>{ setDetail(null); window.location.hash="#/seguimiento"; }}>Ir a Seguimiento →</button>
+              </div>
+            )}
 
             <div style={{ display:"flex",gap:12 }}>
               <label style={{ fontSize:12,color:"#666",fontWeight:500,flex:1 }}>Inicio
@@ -5952,6 +5974,11 @@ export default function SpicyFinanzas() {
 
   // Tareas y Onboarding: después de guardar, además de recargar, se pide conciliar con Google Calendar (junta pedidos seguidos y nunca molesta si falla).
   function refreshAndSyncCalendar() { loadAll(); requestCalendarSync(); }
+  // Seguimiento: después de guardar algo (registrar un contacto, cambiar responsable o fecha, dar de baja…) el servidor crea / finaliza / reasigna la tarea del cliente,
+  // y recién entonces se recarga todo, así Tareas e Inicio ya muestran el cambio. Si el servidor no responde, se recarga igual.
+  // Click en un renglón de "Para hacer hoy": abre esa cosa en su sección (mismo mecanismo que los links directos ?task=…).
+  function openAgendaItem(it) { setPendingLink({ type: it.open.type, id: it.open.id }); }
+  async function refreshAfterFollowup() { await syncFollowupTasks(); loadAll(); }
 
   async function loadAll() {
     // No reseteamos dataLoaded a false acá: este refresh se llama después de
@@ -6489,7 +6516,7 @@ export default function SpicyFinanzas() {
       {view==="referrals"&&<ReferralDashboard txns={txns} referrers={referrers} referredClients={referredClients} payments={referredClientPayments} isAdmin={isAdmin} onRefresh={loadAll}/>}
       {view==="runway"&&<RunwayView txns={txns} accounts={accounts}/>}
       {view==="pnl"&&<PnLView txns={txns}/>}
-      {view==="inicio"&&<InicioView myOpenTickets={myOpenTickets} myOpenDevTasks={myOpenDevTasks} myOpenTasks={myOpenTasks} ticketHistory={ticketStatusHistory} devTaskHistory={devTaskStatusHistory} comments={comments} currentUserEmail={session.user.email} canSeeOperaciones={canSeeSection("Operaciones")} canSeeDevs={canSeeSection("Devs")} setView={setView} followup={followup} meId={session.user.id} onboarding={onboarding} me={meUser} onOpenOnboarding={(id)=>setPendingLink({ type:"onboarding", id })}/>}
+      {view==="inicio"&&<InicioView myOpenTickets={myOpenTickets} myOpenDevTasks={myOpenDevTasks} myOpenTasks={myOpenTasks} ticketHistory={ticketStatusHistory} devTaskHistory={devTaskStatusHistory} comments={comments} currentUserEmail={session.user.email} canSeeOperaciones={canSeeSection("Operaciones")} canSeeDevs={canSeeSection("Devs")} setView={setView} followup={followup} meId={session.user.id} onboarding={onboarding} me={meUser} sb={sb} canSeeCrm={canSeeSection("CRM")} onOpenItem={openAgendaItem}/>}
       {view==="opsdash"&&<OperationsSummaryView tickets={tickets} tasks={tasks} statusHistory={ticketStatusHistory} assignees={entityAssignees} allUsers={allUsers} setView={setView}/>}
       {view==="tickets"&&<TicketsView tickets={tickets} statusHistory={ticketStatusHistory} allUsers={allUsers} currentUserEmail={session.user.email} currentUserId={session.user.id} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} devTasks={devTasks} setView={setView} onRefresh={loadAll} openId={pendingLink?.type==="ticket"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} followup={followup} clientLinks={clientLinks}/>}
       {view==="tasks"&&<TasksView tasks={tasks} allUsers={allUsers} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} currentUserEmail={session.user.email} currentUserId={session.user.id} onRefresh={refreshAndSyncCalendar} openId={pendingLink?.type==="task"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)}/>}
@@ -6497,7 +6524,7 @@ export default function SpicyFinanzas() {
         canTriage={canWriteOps(role)} canDelete={canDeleteOps(role)} canSeeDevs={canSeeSection("Devs")} onRefresh={loadAll}
         onOpenDevTask={(id)=>{ setPendingLink({ type:"dev_task", id }); setView("devtasks"); }}
         renderComments={(ideaId)=><CommentsThread entityType="idea" entityId={ideaId} comments={comments} currentUserId={session.user.id} currentUserEmail={session.user.email} onChange={loadAll} multiline placeholder="Sumá un comentario o más contexto…" emptyText="Todavía no hay comentarios." sendLabel="Comentar"/>}/>}
-      {view==="seguimiento"&&<SeguimientoApp sb={sb} rows={followup} allUsers={allUsers} me={{ id:session.user.id, email:session.user.email }} isAdmin={isAdmin} canWrite={canWriteOps(role)} canSearchSpicy={canSeeSection("Admin Spicy")} onRefresh={loadAll} onOpenCliente360={setCliente360Id}/>}
+      {view==="seguimiento"&&<SeguimientoApp sb={sb} rows={followup} allUsers={allUsers} me={{ id:session.user.id, email:session.user.email }} isAdmin={isAdmin} canWrite={canWriteOps(role)} canSearchSpicy={canSeeSection("Admin Spicy")} onRefresh={refreshAfterFollowup} onOpenCliente360={setCliente360Id}/>}
       {view==="onboarding"&&<OnboardingView openId={pendingLink?.type==="onboarding"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} onboarding={onboarding} history={onboardingHistory} onRefresh={refreshAndSyncCalendar} canSearchSpicy={canSeeSection("Admin Spicy")} comments={comments} currentUserId={session.user.id} currentUserEmail={session.user.email} me={meUser} onOpenCliente360={setCliente360Id}/>}
       {view==="devdash"&&<DevsMetricsView tickets={tickets} ticketHistory={ticketStatusHistory} devTasks={devTasks} devTaskHistory={devTaskStatusHistory} assignees={entityAssignees} allUsers={allUsers} setView={setView}/>}
       {view==="devtasks"&&<DevTasksView devTasks={devTasks} statusHistory={devTaskStatusHistory} allUsers={allUsers} currentUserEmail={session.user.email} currentUserId={session.user.id} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} tickets={tickets} onRefresh={loadAll} openId={pendingLink?.type==="dev_task"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} setView={setView}/>}
@@ -6563,7 +6590,7 @@ export default function SpicyFinanzas() {
 
       </div>{/* end spicy-main */}
     {cliente360Id&&<Cliente360 isAdmin={isAdmin} sb={sb} companyId={cliente360Id} followup={followup} onboarding={onboarding} tickets={tickets} allUsers={allUsers} me={{ id:session.user.id, email:session.user.email }}
-      canWrite={canWriteOps(role)} canSearchSpicy={canSeeSection("Admin Spicy")} canSeeMetrics={canSeeSection("Métricas")} onClose={()=>setCliente360Id(null)} onRefresh={loadAll}
+      canWrite={canWriteOps(role)} canSearchSpicy={canSeeSection("Admin Spicy")} canSeeMetrics={canSeeSection("Métricas")} onClose={()=>setCliente360Id(null)} onRefresh={refreshAfterFollowup}
       onGoSeguimiento={()=>{ setCliente360Id(null); setView("seguimiento"); }} onGoOnboarding={()=>{ setCliente360Id(null); setView("onboarding"); }}
       onOpenAdmin={(userId)=>{ setCliente360Id(null); setSpicyOpen({ id:userId, token:newLocalId("su") }); setView("adm_users"); }}/>}
     <ConfirmHost/>

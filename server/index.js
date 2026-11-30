@@ -14,6 +14,7 @@ import { makeKapsoAdmin } from "./kapso.js";
 import { makeGoogle } from "./googleCalendar.js";
 import { makeCalendarStore } from "./calendarStore.js";
 import { makeCalendarSync } from "./calendarSync.js";
+import { makeFollowupSync } from "./followupSync.js";
 import { STANDARD_PRICES } from "./prices.js";
 import { COUPONS } from "./coupons.js";
 
@@ -59,8 +60,14 @@ console.log(`Soporte (entrar como usuario): activo · API ${process.env.SPICY_AP
 // Si falta alguna, la sección avisa "no configurado" y el resto del backoffice funciona igual.
 const appUrl = String(process.env.APP_URL || "https://backoffice.wearespicy.net").replace(/\/+$/, "");
 const google = makeGoogle({ clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET, redirectUri: process.env.GOOGLE_REDIRECT_URI || `${appUrl}/api/admin/calendar/callback` });
-const calendar = makeCalendarSync({ store: makeCalendarStore({ serviceKey: process.env.SUPABASE_SERVICE_ROLE_KEY }), google, secret: process.env.GOOGLE_TOKEN_KEY, appUrl });
+const supaStore = makeCalendarStore({ serviceKey: process.env.SUPABASE_SERVICE_ROLE_KEY });
+const calendar = makeCalendarSync({ store: supaStore, google, secret: process.env.GOOGLE_TOKEN_KEY, appUrl });
 if (calendar.configured) { calendar.startSchedule(); calendar.reconcile().catch((e) => console.error("Calendar (arranque):", e && e.message)); }
 console.log(`Google Calendar: ${calendar.configured ? "activo" : "SIN configurar (faltan variables)"}`);
 
-createApp({ queries, authenticate: makeAuthenticator(), authenticateUser: makeUserAuthenticator(), calendar, appUrl, billing, companies, users, audit, kapso, support, prices: STANDARD_PRICES }).listen(port, "127.0.0.1", () => console.log(`Backoffice API escuchando en 127.0.0.1:${port}`));
+// Seguimiento de clientes → tareas (crea solas las tareas de "le toca contacto"). Solo necesita SUPABASE_SERVICE_ROLE_KEY. Si crea o cambia algo, también concilia Google Calendar.
+const followup = makeFollowupSync({ store: supaStore, onChanged: () => { if (calendar.configured) calendar.reconcile().catch((e) => console.error("Calendar (tras seguimiento):", e && e.message)); } });
+if (followup.configured) { followup.startSchedule(); followup.sync().catch((e) => console.error("Seguimiento → tareas (arranque):", e && e.message)); }
+console.log(`Seguimiento → tareas: ${followup.configured ? "activo" : "SIN configurar (falta SUPABASE_SERVICE_ROLE_KEY)"}`);
+
+createApp({ queries, authenticate: makeAuthenticator(), authenticateUser: makeUserAuthenticator(), calendar, followup, appUrl, billing, companies, users, audit, kapso, support, prices: STANDARD_PRICES }).listen(port, "127.0.0.1", () => console.log(`Backoffice API escuchando en 127.0.0.1:${port}`));

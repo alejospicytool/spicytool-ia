@@ -95,3 +95,26 @@ describe("makeUserAuthenticator", () => {
     expect(await makeUserAuthenticator({ fetchImpl: async () => ok({ id: "u1" }) })("Bearer x")).toBeNull();
   });
 });
+
+describe("ruta de Seguimiento → tareas", () => {
+  const followup = { sync: vi.fn(async () => ({ created: 2, closed: 1, reassigned: 0, failed: 0 })) };
+  let srv, url;
+  beforeAll(async () => {
+    const app = createApp({ queries: {}, authenticate, authenticateUser, followup, appUrl: "https://app.test/", billing: {}, companies: {}, users: {}, audit: {}, log: () => {} });
+    await new Promise((r) => { srv = app.listen(0, "127.0.0.1", r); });
+    url = `http://127.0.0.1:${srv.address().port}`;
+  });
+  afterAll(() => new Promise((r) => srv.close(r)));
+
+  it("sin sesión: 401 y no corre nada", async () => {
+    followup.sync.mockClear();
+    expect((await fetch(url + "/api/admin/followup/sync", { method: "POST" })).status).toBe(401);
+    expect((await fetch(url + "/api/admin/followup/sync", { method: "POST", headers: { Authorization: "Bearer otro" } })).status).toBe(401);
+    expect(followup.sync).not.toHaveBeenCalled();
+  });
+  it("cualquier persona con sesión (no hace falta ser admin) la puede pedir y recibe el resumen", async () => {
+    const res = await fetch(url + "/api/admin/followup/sync", { method: "POST", headers: { Authorization: "Bearer user" } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, created: 2, closed: 1 });
+  });
+});
