@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { makePushNotifier, messageFor, messageForFailure, linkFor } from "./pushNotify.js";
+import { makePushNotifier, messageFor, messageForFailure, messageForPlan, linkFor } from "./pushNotify.js";
 
 const NOW = Date.parse("2026-11-30T18:00:00Z");
 const APP = "https://app.test";
@@ -201,5 +201,67 @@ describe("avisos de cobros rechazados", () => {
     const wp = fakeWebpush();
     const r = await make(store, wp).run();
     expect(r).toMatchObject({ assignments: 1, sent: 1, cobros: 0 });
+  });
+});
+
+// ── Precios nuevos sin clasificar (rev_plans) ───────────────────────────────────────────────────────────
+const plan = (o = {}) => ({ price_id: "price_new", name: "Pro promo", created_at: "2026-11-30T17:59:00Z", ...o });
+const liveSub = (priceId, key = "stripe:a", unit = 30000) => ({ id: "s_" + key, customer_key: key, status: "active", currency: "usd", items: [{ priceId, unitAmount: unit, quantity: 1, interval: "month", intervalCount: 1 }] });
+function planStore({ plans = [plan()], subs = [liveSub("price_new")], admins = ["adm"] } = {}) {
+  const s = fakeStore({ assignments: [], subs: [{ endpoint: "https://fcm.googleapis.com/adm", user_id: "adm", p256dh: "p", auth: "a" }] });
+  s.pending = plans;
+  s.listPlansToNotify = vi.fn(async () => s.pending);
+  s.markPlansNotified = vi.fn(async (ids) => { s.pending = s.pending.filter((p) => !ids.includes(p.price_id)); });
+  s.listLiveSubs = vi.fn(async () => subs);
+  s.listAdminIds = vi.fn(async () => admins);
+  return s;
+}
+
+describe("messageForPlan", () => {
+  it("dice qué precio es, cuántos clientes lo usan y cuánto sumaría, y lleva a Métricas → Planes", () => {
+    expect(messageForPlan({ priceId: "price_new", name: "Pro promo", customers: 2, monthly: 600, currency: "USD" }, APP + "/")).toMatchObject({ title: "⚠️ Precio nuevo sin clasificar", body: "Pro promo · 2 clientes · USD 600/mes · no suma al MRR hasta que lo clasifiques", url: `${APP}/?planes=1`, tag: "plan-price_new" });
+    expect(messageForPlan({ priceId: "x", name: "A", customers: 1, monthly: 100, currency: "USD" }, APP).body).toContain("1 cliente ·");
+  });
+});
+
+describe("avisos de precios nuevos sin clasificar", () => {
+  it("avisa a los admins de un precio nuevo que ya tiene clientes, una sola vez", async () => {
+    const store = planStore(), wp = fakeWebpush(), n = make(store, wp);
+    const r = await n.run();
+    expect(r).toMatchObject({ planes: 1, sent: 1 });
+    expect(wp.send.mock.calls[0][1]).toMatchObject({ title: "⚠️ Precio nuevo sin clasificar", body: "Pro promo · 1 cliente · USD 300/mes · no suma al MRR hasta que lo clasifiques" });
+    await n.run();
+    expect(wp.send).toHaveBeenCalledTimes(1);
+  });
+  it("un precio recién creado sin clientes todavía se espera (no se marca); pasados 10 minutos sin uso se marca sin avisar", async () => {
+    const young = planStore({ plans: [plan({ created_at: "2026-11-30T17:58:30Z" })], subs: [] }), wp = fakeWebpush();
+    expect((await make(young, wp).run()).planes).toBe(0);
+    expect(young.markPlansNotified).not.toHaveBeenCalled();
+    const old = planStore({ plans: [plan({ created_at: "2026-11-30T17:40:00Z" })], subs: [] });
+    expect((await make(old, wp).run()).planes).toBe(0);
+    expect(old.markPlansNotified).toHaveBeenCalledWith(["price_new"]);
+    expect(wp.send).not.toHaveBeenCalled();
+  });
+  it("un precio de hace más de 3 días no es una novedad: se marca sin avisar", async () => {
+    const store = planStore({ plans: [plan({ created_at: "2026-11-20T10:00:00Z" })] }), wp = fakeWebpush();
+    expect((await make(store, wp).run()).planes).toBe(0);
+    expect(wp.send).not.toHaveBeenCalled();
+  });
+  it("más de 3 de golpe → un solo aviso resumen", async () => {
+    const plans = [1, 2, 3, 4].map((i) => plan({ price_id: "price_" + i, name: "P" + i }));
+    const subs = plans.map((p, i) => liveSub(p.price_id, "stripe:" + i));
+    const wp = fakeWebpush();
+    await make(planStore({ plans, subs }), wp).run();
+    expect(wp.send).toHaveBeenCalledTimes(1);
+    expect(wp.send.mock.calls[0][1]).toMatchObject({ title: "⚠️ 4 precios nuevos sin clasificar", url: `${APP}/?planes=1` });
+  });
+  it("lo marca como avisado ANTES de mandar; y si falla la consulta, los demás avisos siguen", async () => {
+    const store = planStore(), order = [];
+    store.markPlansNotified = vi.fn(async () => { order.push("marca"); });
+    const wp = fakeWebpush(); wp.send = vi.fn(async () => { order.push("envio"); return { ok: true, status: 201, gone: false }; });
+    await make(store, wp).run();
+    expect(order[0]).toBe("marca");
+    const broken = planStore(); broken.listPlansToNotify = vi.fn(async () => { throw new Error("Supabase 500"); }); broken.listRecentAssignments = vi.fn(async () => [asg({ user_id: "adm" })]);
+    expect(await make(broken, fakeWebpush()).run()).toMatchObject({ assignments: 1, sent: 1, planes: 0 });
   });
 });

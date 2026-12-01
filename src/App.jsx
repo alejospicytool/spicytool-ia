@@ -31,6 +31,8 @@ import { configureFollowupApi, syncFollowupTasks } from "./seguimiento/followupA
 import HoyCard from "./inicio/HoyCard.jsx";
 import CobrosCard from "./inicio/CobrosCard.jsx";
 import { useCobrosRechazados } from "./inicio/useCobrosRechazados.js";
+import MetricasAvisosCard from "./inicio/MetricasAvisosCard.jsx";
+import { useAvisosMetricas } from "./inicio/useAvisosMetricas.js";
 import { useCrmItems } from "./inicio/useCrmItems.js";
 import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda } from "./inicio/inicioLogic.js";
 import { meFirstById, meFirstName, myNameIn } from "./meFirst.js";
@@ -2321,6 +2323,7 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
   const pasosMios = canSeeOperaciones ? pasosParaHacer(onboarding, hoyD, r=>esMio(r, me)) : [];
   const crmItems = useCrmItems(sb, me, canSeeCrm);
   const cobros = useCobrosRechazados(sb, canSeeMetrics);
+  const avisosMetricas = useAvisosMetricas(sb, canSeeMetrics);
   const agenda = buildAgenda({
     bloqueantes: canSeeOperaciones ? agendaBloqueantes(myOpenTickets) : [],
     tareas: canSeeOperaciones ? agendaTareas(myOpenTasks, todayISO) : [],
@@ -2345,6 +2348,7 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
 
       {canSeeOperaciones && <SeguimientoBanner rows={followup} userId={meId} onOpen={()=>setView("seguimiento")}/>}
       {canSeeMetrics && <CobrosCard info={cobros} onOpenAll={()=>setView("metrics_failed")}/>}
+      {canSeeMetrics && <MetricasAvisosCard info={avisosMetricas} onOpenPlans={()=>setView("metrics_plans")} onOpenChurn={()=>setView("metrics_churn")}/>}
       {(canSeeOperaciones||canSeeCrm) && <HoyCard agenda={agenda} equipoOnboarding={equipoOnb} onOpen={onOpenItem}/>}
 
       <div style={{ display:"flex",gap:16,flexWrap:"wrap" }}>

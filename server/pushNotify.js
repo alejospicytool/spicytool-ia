@@ -4,10 +4,12 @@
 // si a una persona le caen más de 3 de golpe, se manda un solo aviso resumen; los dispositivos que ya no existen se borran solos.
 import { cleanSubscription } from "./webPush.js";
 import { reasonText } from "../src/revenue/failureReasons.js";
+import { preciosSinClasificarEnUso } from "../src/revenue/avisosMetricas.js";
 
 const WINDOW_MS = 30 * 60_000;        // solo se avisan asignaciones de los últimos 30 minutos (si el servidor estuvo caído más, no se manda lo viejo)
 const KEEP_MS = 7 * 24 * 3600_000;
 const MAX_INDIVIDUAL = 3;
+const PLAN_YOUNG_MS = 10 * 60_000;             // un precio recién creado sin suscripción todavía: se espera (la suscripción se guarda un instante después)
 const FAILURE_MAX_AGE_MS = 3 * 24 * 3600_000; // un fallo cuya primera falla es de hace más de 3 días no es una novedad (por ejemplo, algo que aparece recién al sincronizar con Stripe)
 
 const LINKS = { ticket: "ticket", dev_task: "devtask", task: "task" };
@@ -29,6 +31,12 @@ export function messageFor(a, info = {}, appUrl) {
 export function messageForFailure(f, name, appUrl) {
   const amount = `${Number(f.amount_due || 0).toLocaleString("es-AR", { maximumFractionDigits: 2 })} ${String(f.currency || "usd").toUpperCase()}`;
   return { title: f.kind === "charge" ? "⚠️ Cobro rechazado" : "⚠️ Pago fallido", body: `${name || "Un cliente"} · ${amount} · ${reasonText(f)}`, url: `${String(appUrl).replace(/\/+$/, "")}/?cobros=1`, tag: "cobro-" + f.invoice_id };
+}
+
+// Qué dice el aviso de UN precio nuevo sin clasificar. p = { name, customers, monthly, currency } (de preciosSinClasificarEnUso).
+export function messageForPlan(p, appUrl) {
+  const money = `${p.currency} ${Number(p.monthly || 0).toLocaleString("es-AR", { maximumFractionDigits: 2 })}/mes`;
+  return { title: "⚠️ Precio nuevo sin clasificar", body: `${p.name} · ${p.customers} ${p.customers === 1 ? "cliente" : "clientes"} · ${money} · no suma al MRR hasta que lo clasifiques`, url: `${String(appUrl).replace(/\/+$/, "")}/?planes=1`, tag: "plan-" + p.priceId };
 }
 
 export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.wearespicy.net", now = () => Date.now(), log = console.error } = {}) {
@@ -83,6 +91,35 @@ export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.
     return out;
   }
 
+  // Precios nuevos sin clasificar que YA usa algún cliente (no suman al MRR hasta que un admin los clasifique en Métricas → Planes): aviso a los admins.
+  // Se marca como avisado ANTES de mandar. Un precio sin clientes todavía se deja para la próxima vuelta (puede estar a segundos de tener su suscripción);
+  // si pasan 10 minutos sin uso, o es de hace más de 3 días, se marca sin avisar.
+  async function runPlanes() {
+    const out = { planes: 0, sent: 0, failed: 0, removed: 0 };
+    if (!store.listPlansToNotify) return out;
+    const plans = await store.listPlansToNotify();
+    if (!plans.length) return out;
+    const subs = await store.listLiveSubs();
+    const uses = preciosSinClasificarEnUso({ plans: plans.map((p) => ({ ...p, category: "sin_clasificar" })), subs });
+    const usedIds = new Set(uses.map((u) => u.priceId));
+    const age = (p) => now() - Date.parse(p.created_at);
+    const settle = plans.filter((p) => usedIds.has(p.price_id) || age(p) >= PLAN_YOUNG_MS).map((p) => p.price_id);
+    if (!settle.length) return out;
+    await store.markPlansNotified(settle);
+    const fresh = uses.filter((u) => settle.includes(u.priceId) && age(plans.find((p) => p.price_id === u.priceId)) <= FAILURE_MAX_AGE_MS);
+    out.planes = fresh.length;
+    if (!fresh.length) return out;
+    const admins = await store.listAdminIds();
+    if (!admins.length) return out;
+    const subsOf = {};
+    for (const s of await store.listSubscriptions(admins)) (subsOf[s.user_id] ||= []).push(s);
+    const msgs = fresh.length > MAX_INDIVIDUAL
+      ? [{ title: `⚠️ ${fresh.length} precios nuevos sin clasificar`, body: "Abrí Métricas → Planes para clasificarlos.", url: String(appUrl).replace(/\/+$/, "") + "/?planes=1", tag: "plan-resumen" }]
+      : fresh.map((u) => messageForPlan(u, appUrl));
+    for (const u of admins) if (subsOf[u]) await deliver(msgs, subsOf[u], out);
+    return out;
+  }
+
   async function runOnce() {
     const out = { assignments: 0, sent: 0, failed: 0, removed: 0 };
     const recent = await store.listRecentAssignments(new Date(now() - WINDOW_MS).toISOString());
@@ -127,7 +164,9 @@ export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.
       const a = await runOnce();
       let c = { cobros: 0, sent: 0, failed: 0, removed: 0 };
       try { c = await runFailures(); } catch (e) { log("Push (cobros rechazados):", e && e.message); } // un fallo acá no frena los avisos de asignaciones
-      return { ...a, sent: a.sent + c.sent, failed: a.failed + c.failed, removed: a.removed + c.removed, cobros: c.cobros };
+      let p = { planes: 0, sent: 0, failed: 0, removed: 0 };
+      try { p = await runPlanes(); } catch (e) { log("Push (precios sin clasificar):", e && e.message); }
+      return { ...a, sent: a.sent + c.sent + p.sent, failed: a.failed + c.failed + p.failed, removed: a.removed + c.removed + p.removed, cobros: c.cobros, planes: p.planes };
     })().finally(() => { running = null; });
     return running;
   }

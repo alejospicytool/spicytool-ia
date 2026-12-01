@@ -9,6 +9,7 @@ import { Kpi, PageHeader, Notice, Alerts, Modal, MonthBars, money, signed, pct, 
 import { callFn } from "./revenueApi.js";
 import { previewCobro, liveCobros, isCobro, cobroText, coverageEnd, monthsOfCobro, addMonthsISO, fmtDia, COBRO_ATAJOS, COBRO_MESES_MAX } from "./cobroManual.js";
 import { baDateISO } from "../timeTracking.js";
+import { bajasProgramadas } from "./avisosMetricas.js";
 import { askConfirm } from "../confirmStore.js";
 
 const SEG_LABEL = { inmobiliaria: "🏠 Inmobiliaria", otro: "◎ Otro" };
@@ -127,6 +128,7 @@ export function MrrPage({ rows }) {
 export function ChurnPage({ rows, d, now }) {
   const k = useMemo(() => periodKpis(rows), [rows]);
   const fs = useMemo(() => failuresSummary({ failures: d.failures, customers: d.customers, liveKeys: liveCustomerKeys(d.subs), involuntaryKeys: d.involuntaryKeys, events: d.events, now }), [d, now]);
+  const bp = useMemo(() => bajasProgramadas({ subs: d.subs, customers: d.customers, plans: d.plans, now }), [d, now]);
   if (!k) return <div><PageHeader title="Churn" /><div className="card"><div className="empty">Sin datos en este período.</div></div></div>;
   return (
     <div>
@@ -138,6 +140,16 @@ export function ChurnPage({ rows, d, now }) {
           <Kpi color="yellow" label="Promedio" value={pct(k.churnAvg)} valueColor="var(--yellow)" sub="mensual en el período" />
         </div>
       ) : <div className="card"><div className="empty">Sin base de comparación para calcular el churn % en este período.</div></div>}
+      {bp.count > 0 && (
+        <div className="card">
+          <div className="card-title">Bajas programadas <span className="card-sub">{bp.count} {bp.count === 1 ? "cliente" : "clientes"}{bp.mrr ? ` · ${money(bp.mrr)} de MRR se va` : ""}</span></div>
+          <div style={{ fontSize: 12, color: "#888", marginBottom: 8 }}>Pidieron la baja pero siguen pagando hasta el final del período: suman al MRR hasta esa fecha y recién ahí figuran como churn.</div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Cliente</th><th>Se cancela el</th><th>Faltan</th><th>MRR</th></tr></thead>
+            <tbody>{bp.items.map((b) => (
+              <tr key={b.id}><td>{b.name}</td><td>{fmtDiaCorto(b.date)}</td><td>{b.vencida ? <span style={{ color: "var(--accent)" }}>fecha vencida: confirmar en Stripe</span> : b.days === 0 ? "hoy" : b.days === 1 ? "mañana" : `${b.days} días`}</td><td className="neg">{b.mrr == null ? "—" : "-" + money(b.mrr)}</td></tr>))}</tbody></table></div>
+        </div>
+      )}
       <div className="card"><div className="card-title">Churn mensual</div><div className="table-wrap"><table>
         <thead><tr><th>Mes</th><th>Churn %</th><th>Clientes</th><th>MRR perdido</th><th>Inicio</th></tr></thead>
         <tbody>{rows.map((r) => (
@@ -596,6 +608,7 @@ export function PlansPage({ d, done, sb, reload, ro }) {
     const { error } = await sb.from("rev_plans").update(patch).eq("price_id", p.price_id);
     if (error) { setNotice({ ok: false, text: "No se pudo guardar: " + error.message }); return; }
     setDirty(true); await reload();
+    if (done) await recompute(); // clasificar un plan cambia el MRR: se recalcula solo (antes había que apretar "Aplicar y recalcular")
   }
   async function recompute() {
     setBusy(true); setNotice(null);
@@ -610,8 +623,9 @@ export function PlansPage({ d, done, sb, reload, ro }) {
     const { error } = await sb.from("rev_fx_rates").upsert({ currency, rate, updated_at: new Date().toISOString() }, { onConflict: "currency" });
     if (error) { setNotice({ ok: false, text: "No se pudo guardar: " + error.message }); return; }
     setFxForm({ currency: "", rate: "" }); setDirty(true); await reload();
+    if (done) await recompute();
   }
-  async function delFx(currency) { if (!(await askConfirm({ title: "Quitar tipo de cambio", message: `Se va a quitar el tipo de cambio de ${String(currency).toUpperCase()}. Puede cambiar el MRR de los clientes que pagan en esa moneda.`, confirmLabel: "Quitar" }))) return; await sb.from("rev_fx_rates").delete().eq("currency", currency); setDirty(true); await reload(); }
+  async function delFx(currency) { if (!(await askConfirm({ title: "Quitar tipo de cambio", message: `Se va a quitar el tipo de cambio de ${String(currency).toUpperCase()}. Puede cambiar el MRR de los clientes que pagan en esa moneda.`, confirmLabel: "Quitar" }))) return; await sb.from("rev_fx_rates").delete().eq("currency", currency); setDirty(true); await reload(); if (done) await recompute(); }
 
   return (
     <div>
@@ -619,7 +633,7 @@ export function PlansPage({ d, done, sb, reload, ro }) {
       <Notice n={notice} />
       {dirty && done && (
         <div className="alert" style={{ background: "#FEF3C7", border: "1px solid #FCE4A0", color: "#92400E" }}>
-          <span style={{ flex: 1 }}>Hiciste cambios: hay que recalcular el MRR para que se apliquen.</span>
+          <span style={{ flex: 1 }}>Hay cambios sin aplicar al MRR (el recálculo automático no se pudo hacer).</span>
           <button className="btn-primary" disabled={busy || ro} title={ro ? "Solo lectura: esto lo hacen los admins." : undefined} onClick={recompute}>{busy ? "Recalculando…" : "Aplicar y recalcular"}</button>
         </div>
       )}

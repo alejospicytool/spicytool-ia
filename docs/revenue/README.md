@@ -67,3 +67,10 @@ STRIPE_WEBHOOK_SECRET=whsec_...   # la da Stripe al crear el endpoint
 - **Descuentos:** se toma un solo cupón a nivel suscripción. Si usan cupones por ítem o varios cupones a la vez, hay que ampliarlo.
 - **Trials:** las suscripciones en `trialing` no suman al MRR hasta que pasan a `active`.
 - **Carga manual:** maneja un precio por suscripción. Para cambiar el precio se edita la suscripción y el motor registra la expansión o contracción.
+
+## Avisos de Métricas (1/12/2026)
+- **Precio nuevo sin clasificar que ya usa un cliente**: no suma al MRR hasta clasificarlo (a propósito: no todo precio es SaaS). Ahora avisa: tarjeta "📊 Para revisar en Métricas" en el Inicio (`src/inicio/MetricasAvisosCard.jsx`) y push a los admins (`server/pushNotify.js` → `runPlanes`, marca `rev_plans.notified_at`; link `/?planes=1`). Un precio sin clientes todavía se espera 10 minutos; uno de hace más de 3 días no se avisa.
+- **Clasificar un plan (o cargar/quitar un tipo de cambio) recalcula el MRR solo**; el botón "Aplicar y recalcular" queda de respaldo si falla.
+- **Bajas programadas** (`cancel_at_period_end`): bloque en Métricas → Churn y en la tarjeta del Inicio, con fecha y MRR que se va (`src/revenue/avisosMetricas.js`). El cálculo no cambia: siguen sumando MRR hasta la fecha y recién ahí cae como churn.
+- Ya estaba hecho: el MRR se recalcula en cada `customer.subscription.created/updated/deleted`, y cancelar+crear dentro de 1 hora se fusiona en un solo movimiento (`rev_apply_mrr`).
+- Pendiente: dar de baja suscripciones de Stripe desde el backoffice (necesita un endpoint de cancelación en el webhook de Spicytool; hoy solo se puede para clientes manuales).
