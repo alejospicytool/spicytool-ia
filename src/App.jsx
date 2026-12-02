@@ -38,6 +38,7 @@ import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgen
 import { meFirstById, meFirstName, myNameIn } from "./meFirst.js";
 import { askConfirm } from "./confirmStore.js";
 import { canWriteOps, canDeleteOps, ROLE_HELP, sectionAllowedByRole } from "./roles.js";
+import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MIME_TYPES } from "./attachmentsRules.js";
 
 // Qué puede hacer el usuario en las tablas de trabajo (solo decide qué botones se ven; la base es la que lo exige).
 const RoleContext = createContext({ canWriteOps: false, canDeleteOps: false });
@@ -2542,8 +2543,6 @@ function OperationsSummaryView({ tickets, tasks, statusHistory, assignees, allUs
 
 // ── Tickets View (Kanban) ───────────────────────────────────────────────────
 // ── Reusable: Assignees / Comments / Attachments / History ─────────────────
-const ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
-const ATTACHMENT_MIME_TYPES = ["image/jpeg","image/png","image/gif","image/webp","application/pdf","video/mp4","video/webm","video/quicktime","text/plain","text/csv","application/msword","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.ms-excel","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/vnd.ms-powerpoint","application/vnd.openxmlformats-officedocument.presentationml.presentation"];
 
 function AssigneesPicker({ entityType, entityId, assignees, allUsers, onChange }) {
   const mine = assignees.filter(a=>a.entity_type===entityType && a.entity_id===entityId);

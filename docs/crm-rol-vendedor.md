@@ -13,6 +13,13 @@
 - En "Vendedor" de un negocio solo puede elegirse a sí mismo.
 - Si se asigna un negocio a otro vendedor, lo sigue viendo (porque lo creó); si le asignan uno que creó otro, lo ve desde ese momento.
 
+## Propuestas y archivos de cada negocio (2/12/2026)
+- En la ficha de un negocio (ya creado) hay una sección **Propuestas y archivos**: **Subir archivo** (PDF, Word, PowerPoint, Excel, imágenes… hasta 20 MB) o **Pegar link** (Canva, Drive…). Cada uno muestra quién lo subió y cuándo; se abre con un click (el archivo con una dirección temporal de 60 segundos).
+- El vendedor ve y sube solo lo de **sus** negocios y **no borra**. Los demás roles ven todo y pueden subir a cualquier negocio; borran admin, dev y editor.
+- Al borrar un negocio se borran sus propuestas. Archivos en `crm_deal/<id del negocio>/…` del bucket privado `attachments`; metadata en la tabla `attachments` (`entity_type='crm_deal'`, `url` para links). Código: `src/crm/CrmFiles.jsx`, `crmFiles.js`, `src/attachmentsRules.js`. SQL: `supabase_crm_propuestas.sql`.
+- De paso se cerró un hueco: antes cualquier usuario con sesión leía y subía en todo el almacén (incluida la carpeta de facturas); al vendedor ya no.
+- Pendiente: mostrarlas también en la ficha del cliente (Cliente 360).
+
 ## Cómo está armado (supabase_crm_rol_vendedor.sql)
 - `crm_deals.created_by` / `crm_tasks.created_by` (default `auth.uid()`), y un trigger que guarda `data.vendedorId` = el usuario cuyo nombre coincide con `data.vendedor`. Lo recalcula en cada guardado (no se puede falsear) y cubre cualquier camino de carga.
 - Política `crm_row_visible(data, created_by)` en deals y tareas: los demás roles ven todo como antes; el vendedor solo lo creado o asignado a él.

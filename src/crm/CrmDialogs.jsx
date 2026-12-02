@@ -5,6 +5,8 @@ import { callAi, AI_ENABLED } from "./crmAi.js";
 import { rpSlides, rpStandalone, RP_CSS, RP_VARS } from "./crmPresentation.js";
 import { Overlay, DlgHead, Field, WA_ICON, copyText } from "./crmUi.jsx";
 import { formatTimeBA } from "../timeTracking.js";
+import DealFiles from "./CrmFiles.jsx";
+import { deleteAllDealFiles } from "./crmFiles.js";
 
 const Sel = ({ value, onChange, options, blank, name }) => (
   <select className="spicy-select" name={name} value={value ?? ""} onChange={(e) => onChange(e.target.value)} style={{ width: "100%" }}>
@@ -18,7 +20,7 @@ const QuickActions = ({ list, onPick }) => (
 const stamp = (crm, iso) => crm.fmtStampDate(iso) + " " + formatTimeBA(iso);
 
 // ── Ficha del deal ──────────────────────────────────────────────────────────
-export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClose, commit, toast, openTask, sb, restricted = false }) {
+export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClose, commit, toast, openTask, sb, me = null, restricted = false }) {
   const c = crm.S.config;
   const editing = useMemo(() => (id ? A.cloneState(crm.dealById(id)) : A.blankDeal(crm, stage, preset)), []); // eslint-disable-line react-hooks/exhaustive-deps
   const isNew = !id;
@@ -57,6 +59,7 @@ export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClos
   function remove() {
     if (!armed) { setArmed(true); return; }
     commit((crmN) => A.deleteDeal(crmN, id));
+    deleteAllDealFiles(sb, id); // también sus propuestas (archivos y links)
     onClose();
     toast("Deal eliminado");
   }
@@ -171,6 +174,7 @@ export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClos
           )}
 
           <Field label="Notas" full><textarea className="spicy-input" rows={3} value={f.notas} onChange={(e) => set("notas", e.target.value)} /></Field>
+          {!isNew && <DealFiles sb={sb} dealId={id} me={me} canDelete={!restricted} />}
           {!isNew && (
             <details className="crm-hist full"><summary style={{ cursor: "pointer", fontSize: 12.5, fontWeight: 600, color: "#555" }}>Historial ({hist.length})</summary>
               {hist.length ? <ol>{hist.map((x, i) => <li key={i}><time>{stamp(crm, x.t)}</time>{x.x}</li>)}</ol> : <p className="crm-note" style={{ margin: "6px 0 0" }}>Todavía no hay movimientos. Desde ahora se registran solos.</p>}
