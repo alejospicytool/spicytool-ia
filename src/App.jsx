@@ -29,12 +29,14 @@ import { configurePushApi } from "./push/pushApi.js";
 import { configureCalendarApi, requestCalendarSync } from "./calendar/calendarApi.js";
 import { configureFollowupApi, syncFollowupTasks } from "./seguimiento/followupApi.js";
 import HoyCard from "./inicio/HoyCard.jsx";
+import InicioHeader from "./inicio/InicioHeader.jsx";
+import MisPendientes from "./inicio/MisPendientes.jsx";
 import CobrosCard from "./inicio/CobrosCard.jsx";
 import { useCobrosRechazados } from "./inicio/useCobrosRechazados.js";
 import MetricasAvisosCard from "./inicio/MetricasAvisosCard.jsx";
 import { useAvisosMetricas } from "./inicio/useAvisosMetricas.js";
 import { useCrmItems } from "./inicio/useCrmItems.js";
-import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda } from "./inicio/inicioLogic.js";
+import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda, saludoNombre } from "./inicio/inicioLogic.js";
 import { meFirstById, meFirstName, myNameIn } from "./meFirst.js";
 import { askConfirm } from "./confirmStore.js";
 import { canWriteOps, canDeleteOps, ROLE_HELP, sectionAllowedByRole } from "./roles.js";
@@ -2338,84 +2340,35 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
   const total = ticketRows.length + devTaskRows.length + taskRows.length;
   const newCount = [...ticketRows,...devTaskRows,...taskRows].filter(r=>isNew(r.last)).length;
 
-  const NewDot = () => <span title="Cambió desde tu última visita" style={{ width:7,height:7,borderRadius:"50%",background:ST_RED,display:"inline-block",marginRight:8,flexShrink:0 }}/>;
+
+  const tabsPendientes = [
+    canSeeOperaciones && { key:"tickets", label:"Tickets", empty:"No tenés tickets sin cerrar.", onAll:()=>setView("tickets"),
+      rows: ticketRows.map(({t,last})=>{ const c = catInfo(t.category); return { id:t.id, title:t.title, icon:c?.emoji, strong:t.category==="Bloqueante", fresh:isNew(last), chips:[t.status], onClick:()=>setView("tickets") }; }) },
+    canSeeOperaciones && { key:"tareas", label:"Tareas", empty:"No tenés tareas sin cerrar.", onAll:()=>setView("tasks"),
+      rows: taskRows.map(({t,last})=>({ id:t.id, title:t.title, fresh:isNew(last), chips:[t.stage], onClick:()=>setView("tasks") })) },
+    canSeeDevs && { key:"devs", label:"Tareas de dev", empty:"No tenés tareas de dev sin cerrar.", onAll:()=>setView("devtasks"),
+      rows: devTaskRows.map(({t,last})=>({ id:t.id, title:t.title, fresh:isNew(last), chips:[...(t.fibonacci_score?[String(t.fibonacci_score)]:[]), t.stage], onClick:()=>setView("devtasks") })) },
+  ];
+  const tiles = [
+    { label:"Bloqueantes", icon:"🚨", value:agenda.bloqueantes, tone:{ bg:"#FEF0F0", border:"#F8CFCF", fg:"#C42F2F" } },
+    { label:"Vencidas", icon:"⏰", value:agenda.vencidas, tone:{ bg:"#FEF0F0", border:"#F8CFCF", fg:"#C42F2F" } },
+    { label:"Para hoy", icon:"📅", value:agenda.hoy, tone:{ bg:"#FEF6DA", border:"#F5E3A1", fg:"#8A6100" } },
+    { label:"Asignadas sin cerrar", icon:"📌", value:total, tone:null },
+  ];
 
   return (
     <>
-      <div style={{ fontSize:20,fontWeight:700,color:"#111",marginBottom:4 }}>Hola, {currentUserEmail}</div>
-      <div style={{ fontSize:13,color:"#888",marginBottom:20 }}>
-        {total>0 ? `Tenés ${total} cosa${total===1?"":"s"} asignada${total===1?"":"s"} sin cerrar${newCount>0?`, ${newCount} con novedades desde tu última visita`:""}.` : "No tenés nada asignado sin cerrar. 🎉"}
-      </div>
+      <InicioHeader nombre={saludoNombre(me, currentUserEmail)} tiles={tiles}/>
+      {newCount>0 && <div style={{ fontSize:13,color:"#666",marginBottom:14 }}>🔴 {newCount} cosa{newCount===1?"":"s"} con novedades desde tu última visita (marcadas con un punto rojo).</div>}
 
       {canSeeOperaciones && <SeguimientoBanner rows={followup} userId={meId} onOpen={()=>setView("seguimiento")}/>}
       {canSeeMetrics && <CobrosCard info={cobros} onOpenAll={()=>setView("metrics_failed")}/>}
       {canSeeMetrics && <MetricasAvisosCard info={avisosMetricas} onOpenPlans={()=>setView("metrics_plans")} onOpenChurn={()=>setView("metrics_churn")}/>}
       {(canSeeOperaciones||canSeeCrm) && <HoyCard agenda={agenda} equipoOnboarding={equipoOnb} onOpen={onOpenItem}/>}
 
-      <div style={{ display:"flex",gap:16,flexWrap:"wrap" }}>
-        {canSeeOperaciones && (
-        <div className="spicy-card" style={{ flex:"1 1 380px" }}>
-          <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14 }}>
-            <span style={{ fontSize:14,fontWeight:600,color:"#111" }}>Tickets asignados a mí</span>
-            {ticketRows.length>0 && <button onClick={()=>setView("tickets")} style={{ fontSize:12,color:ST_RED,background:"none",border:"none",cursor:"pointer",fontWeight:600 }}>Ver todos →</button>}
-          </div>
-          {ticketRows.length===0 && <div style={{ fontSize:13,color:"#bbb",textAlign:"center",padding:"1rem" }}>Nada por acá.</div>}
-          {ticketRows.map(({t,last})=>{
-            const c = catInfo(t.category);
-            const blocking = t.category==="Bloqueante";
-            return (
-              <div key={t.id} onClick={()=>setView("tickets")} className="spicy-table-row" style={{ cursor:"pointer" }}>
-                {isNew(last) && <NewDot/>}
-                <span style={{ fontSize:12,marginRight:8 }}>{c?.emoji}</span>
-                <span style={{ flex:1,fontSize:13,color:blocking?ST_RED:"#111",fontWeight:blocking?600:400 }}>{t.title}</span>
-                <span className="spicy-badge-gray">{t.status}</span>
-              </div>
-            );
-          })}
-        </div>
-        )}
-
-        {canSeeDevs && (
-        <div className="spicy-card" style={{ flex:"1 1 380px" }}>
-          <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14 }}>
-            <span style={{ fontSize:14,fontWeight:600,color:"#111" }}>Tareas de dev asignadas a mí</span>
-            {devTaskRows.length>0 && <button onClick={()=>setView("devtasks")} style={{ fontSize:12,color:ST_RED,background:"none",border:"none",cursor:"pointer",fontWeight:600 }}>Ver todas →</button>}
-          </div>
-          {devTaskRows.length===0 && <div style={{ fontSize:13,color:"#bbb",textAlign:"center",padding:"1rem" }}>Nada por acá.</div>}
-          {devTaskRows.map(({t,last})=>(
-            <div key={t.id} onClick={()=>setView("devtasks")} className="spicy-table-row" style={{ cursor:"pointer" }}>
-              {isNew(last) && <NewDot/>}
-              <span style={{ flex:1,fontSize:13,color:"#111" }}>{t.title}</span>
-              {t.fibonacci_score && <span className="spicy-badge-gray" style={{ marginRight:6 }}>{t.fibonacci_score}</span>}
-              <span className="spicy-badge-gray">{t.stage}</span>
-            </div>
-          ))}
-        </div>
-        )}
-
-        {canSeeOperaciones && (
-        <div className="spicy-card" style={{ flex:"1 1 380px" }}>
-          <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14 }}>
-            <span style={{ fontSize:14,fontWeight:600,color:"#111" }}>Tareas asignadas a mí</span>
-            {taskRows.length>0 && <button onClick={()=>setView("tasks")} style={{ fontSize:12,color:ST_RED,background:"none",border:"none",cursor:"pointer",fontWeight:600 }}>Ver todas →</button>}
-          </div>
-          {taskRows.length===0 && <div style={{ fontSize:13,color:"#bbb",textAlign:"center",padding:"1rem" }}>Nada por acá.</div>}
-          {taskRows.map(({t,last})=>(
-            <div key={t.id} onClick={()=>setView("tasks")} className="spicy-table-row" style={{ cursor:"pointer" }}>
-              {isNew(last) && <NewDot/>}
-              <span style={{ flex:1,fontSize:13,color:"#111" }}>{t.title}</span>
-              <span className="spicy-badge-gray">{t.stage}</span>
-            </div>
-          ))}
-        </div>
-        )}
-
-        {!canSeeOperaciones && !canSeeDevs && (
-          <div className="spicy-card" style={{ flex:"1 1 380px" }}>
-            <div style={{ fontSize:13,color:"#bbb",textAlign:"center",padding:"1rem" }}>Todavía no tenés acceso a ninguna sección con tareas o tickets asignables. Pedile a un admin que te habilite Operaciones o Devs.</div>
-          </div>
-        )}
-      </div>
+      {(canSeeOperaciones||canSeeDevs)
+        ? <MisPendientes tabs={tabsPendientes}/>
+        : <div className="spicy-card"><div style={{ fontSize:13,color:"#bbb",textAlign:"center",padding:"1rem" }}>Todavía no tenés acceso a ninguna sección con tareas o tickets asignables. Pedile a un admin que te habilite Operaciones o Devs.</div></div>}
     </>
   );
 }

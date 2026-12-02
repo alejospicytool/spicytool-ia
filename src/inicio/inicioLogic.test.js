@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { lateness, agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda, agendaResumen } from "./inicioLogic.js";
+import { lateness, agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda, agendaResumen, agendaGrupos, saludoNombre } from "./inicioLogic.js";
 import HoyCard from "./HoyCard.jsx";
 
 const HOY = "2026-11-30";
@@ -87,5 +87,31 @@ describe("HoyCard", () => {
     const many = Array.from({ length: 10 }, (_, i) => tarea({ id: "t" + i, title: "Tarea " + i }));
     const html = renderToStaticMarkup(createElement(HoyCard, { agenda: buildAgenda({ tareas: agendaTareas(many, HOY) }), onOpen: () => {} }));
     expect(html).toContain("Ver las 2 restantes");
+  });
+});
+
+describe("agendaGrupos", () => {
+  const agenda = buildAgenda({
+    bloqueantes: agendaBloqueantes([{ id: "t1", title: "Caído", category: "Bloqueante", status: "Inicio" }]),
+    tareas: agendaTareas([
+      { id: "a", title: "Vieja", stage: "En Curso", start_date: "2026-11-01", end_date: "2026-11-05", priority: "Alta" },
+      { id: "b", title: "De hoy", stage: "En Curso", start_date: "2026-12-02", end_date: "2026-12-02", priority: "Media" },
+    ], "2026-12-02"),
+  });
+  it("reparte en bloqueantes, vencido y para hoy, en ese orden", () => {
+    expect(agendaGrupos(agenda).map((g) => [g.key, g.items.map((i) => i.title)])).toEqual([["bloqueante", ["Caído"]], ["vencida", ["Vieja"]], ["hoy", ["De hoy"]]]);
+  });
+  it("filtra por tipo y no devuelve grupos vacíos", () => {
+    expect(agendaGrupos(agenda, "tarea").map((g) => g.key)).toEqual(["vencida", "hoy"]);
+    expect(agendaGrupos(agenda, "crm")).toEqual([]);
+    expect(agendaGrupos(null)).toEqual([]);
+  });
+});
+
+describe("saludoNombre", () => {
+  it("usa el nombre cargado o, si no hay, el inicio del mail", () => {
+    expect(saludoNombre({ first_name: " Nico " }, "x@y.com")).toBe("Nico");
+    expect(saludoNombre(null, "nicolas@spicytool.net")).toBe("Nicolas");
+    expect(saludoNombre(null, "")).toBe("");
   });
 });

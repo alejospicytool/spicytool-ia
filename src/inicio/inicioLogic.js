@@ -68,3 +68,24 @@ export function agendaResumen(a) {
   if (a.vencidas) partes.push(`${a.vencidas} vencida${a.vencidas === 1 ? "" : "s"}`);
   return `Tenés ${partes.join(", ")}.`;
 }
+
+// Secciones de "Para hacer hoy", en el orden en que se muestran: primero lo que no puede esperar, después lo atrasado y al final lo de hoy.
+export const GRUPOS = [
+  { key: "bloqueante", title: "Bloqueantes", hint: "no pueden esperar" },
+  { key: "vencida", title: "Vencido", hint: "ya pasó la fecha" },
+  { key: "hoy", title: "Para hoy", hint: "" },
+];
+// Filtra por tipo ("" = todo) y reparte en GRUPOS (sin devolver los grupos vacíos). Conserva el orden de agenda.items.
+export function agendaGrupos(agenda, tipo = "") {
+  const items = ((agenda && agenda.items) || []).filter((i) => !tipo || i.kind === tipo);
+  const grupoDe = (i) => (i.kind === "bloqueante" ? "bloqueante" : i.late ? "vencida" : "hoy");
+  return GRUPOS.map((g) => ({ ...g, items: items.filter((i) => grupoDe(i) === g.key) })).filter((g) => g.items.length > 0);
+}
+
+// Cómo se saluda a la persona: su nombre cargado o, si no tiene, el inicio de su mail con la primera letra en mayúscula.
+export function saludoNombre(me, email) {
+  const n = String((me && me.first_name) || "").trim();
+  if (n) return n;
+  const local = String(email || "").split("@")[0];
+  return local ? local.charAt(0).toUpperCase() + local.slice(1) : "";
+}
