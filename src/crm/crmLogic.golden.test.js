@@ -87,11 +87,11 @@ describe.skipIf(!has)("CRM: coincide con el HTML original (datos reales, 10/11/2
 
   it("Tareas: grupos, contadores y orden", () => {
     const t = crm.taskGroups("", "", false);
-    expect(t.groups.map((g) => g[1].length)).toEqual([19, 3, 2, 2]);
-    expect(["", "demo", "followup", "reunion", "onboarding", "tarea"].map((k) => t.cnt[k] || 0)).toEqual([26, 8, 13, 0, 2, 3]);
+    expect(t.groups.map((g) => g[1].length)).toEqual([19, 3, 2, 3]); // el follow up de un negocio en Lost ahora cuenta (el HTML original lo escondía): +1 en "Más adelante"
+    expect(["", "demo", "followup", "reunion", "onboarding", "tarea"].map((k) => t.cnt[k] || 0)).toEqual([27, 8, 14, 0, 2, 3]);
     expect(crm.dueCounts()).toEqual({ v: 19, h: 3 });
     const hashes = t.groups.map((g) => sha(g[1].map((x) => x.titulo + "|" + x.k).join("\n")));
-    expect(hashes).toEqual(["6a3a941b24d3bf94", "6e1de66bc40c86fb", "665f395a608508e9", "e5543d0dcf3b016f"]);
+    expect(hashes).toEqual(["6a3a941b24d3bf94", "6e1de66bc40c86fb", "665f395a608508e9", "d3f30c9f5f5907c9"]);
   });
 
   it("Hoy: los 5 bloques y su orden", () => {

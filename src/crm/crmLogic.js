@@ -255,9 +255,9 @@ export function createCrm(S, opts = {}) {
   // all=true: de todos los vendedores; si no, filtra por `seller`
   function taskItems(all, seller) {
     let out = tasks().map((t) => ({ k: "task", id: t.id, titulo: t.titulo, fecha: t.fecha, hora: t.hora || "09:00", tipo: TTIPO[t.tipo] ? t.tipo : "tarea", deal: dealById(t.dealId), vendedor: t.vendedor, done: !!t.hecha, cal: !!t.calEventId }));
+    // Un follow up cargado cuenta aunque el negocio esté en Lost: si alguien lo agendó, es porque hay algo por hacer.
     S.deals.forEach((d) => {
-      const s = stageById(d.stage);
-      if (d.proxima && d.proximaFecha && s && s.kind !== "lost") out.push({ k: "deal", id: d.id, titulo: d.proxima, fecha: d.proximaFecha, hora: d.proximaHora || "09:00", tipo: d.proximaTipo === "reunion" ? "reunion" : "followup", deal: d, vendedor: d.vendedor, done: false, cal: !!d.calEventId });
+      if (d.proxima && d.proximaFecha && stageById(d.stage)) out.push({ k: "deal", id: d.id, titulo: d.proxima, fecha: d.proximaFecha, hora: d.proximaHora || "09:00", tipo: d.proximaTipo === "reunion" ? "reunion" : "followup", deal: d, vendedor: d.vendedor, done: false, cal: !!d.calEventId });
     });
     if (!all && seller) out = out.filter((x) => x.vendedor === seller);
     return out.sort((a, b) => { const x = a.fecha + a.hora, y = b.fecha + b.hora; return x < y ? -1 : x > y ? 1 : 0; });

@@ -171,10 +171,11 @@ describe("conversión del embudo", () => {
 
 describe("tareas, hoy y alertas", () => {
   const crm = make();
-  it("taskItems mezcla tareas y la próxima acción de cada deal (menos los perdidos), ordenado por fecha y hora", () => {
+  it("taskItems mezcla tareas y la próxima acción de cada deal (también la de un deal perdido), ordenado por fecha y hora", () => {
     const items = crm.taskItems(true);
-    expect(items.map((x) => x.titulo)).toEqual(["Vieja", "Mandar contrato", "Follow up", "Hacer demo", "Llamar"]);
-    expect(items.some((x) => x.deal && x.deal.id === "l1")).toBe(false);
+    expect(items.map((x) => x.titulo)).toEqual(["Vieja", "Mandar contrato", "Follow up", "Hacer demo", "Llamar", "Llamar"]);
+    // El follow up de un negocio en Lost sigue figurando como pendiente.
+    expect(items.some((x) => x.deal && x.deal.id === "l1")).toBe(true);
     for (let i = 1; i < items.length; i++) expect(items[i - 1].fecha + items[i - 1].hora <= items[i].fecha + items[i].hora).toBe(true);
   });
   it("filtra por vendedor", () => {
@@ -190,7 +191,7 @@ describe("tareas, hoy y alertas", () => {
   });
   it("taskGroups agrupa vencidas / hoy / próximos 7 días / más adelante", () => {
     const g = crm.taskGroups("", "", false).groups;
-    expect(g.map((x) => [x[0], x[1].length])).toEqual([["Vencidas", 2], ["Hoy", 1], ["Próximos 7 días", 1], ["Más adelante", 0]]);
+    expect(g.map((x) => [x[0], x[1].length])).toEqual([["Vencidas", 2], ["Hoy", 1], ["Próximos 7 días", 1], ["Más adelante", 1]]);
     expect(crm.taskGroups("", "", true).groups.at(-1)[0]).toBe("Hechas");
   });
   it("fmtDay: Hoy / Mañana / fecha", () => {

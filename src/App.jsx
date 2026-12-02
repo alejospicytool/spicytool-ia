@@ -2434,7 +2434,7 @@ function OperationsSummaryView({ tickets, tasks, statusHistory, assignees, allUs
   const avgResolution = resolvedTickets.length
     ? resolvedTickets.reduce((s,x)=>s+(new Date(x.h.changed_at)-new Date(x.t.created_at)),0)/resolvedTickets.length
     : null;
-  const unestimated = tickets.filter(t=>!t.fibonacci_score && statusGroup(t.status)!=="Sin empezar");
+  const unestimated = tickets.filter(t=>!t.fibonacci_score && !["Sin empezar","Cerrados"].includes(statusGroup(t.status))); // los ya resueltos no son pendientes
 
   const overdueTasks = tasks.filter(t=>t.end_date<todayISO && !["Finalizado","Archivado"].includes(t.stage));
   const dueSoonTasks  = tasks.filter(t=>t.end_date>=todayISO && t.end_date<=in7days && !["Finalizado","Archivado"].includes(t.stage));
@@ -3722,10 +3722,12 @@ function DevsMetricsView({ tickets, ticketHistory, devTasks, devTaskHistory, ass
   const ticketsByCategory = TICKET_CATEGORIES.map(c=>({ label:c.key, emoji:c.emoji, count: tickets.filter(t=>t.category===c.key).length }));
   const maxByCategory = Math.max(1, ...ticketsByCategory.map(x=>x.count));
 
+  // "Sin estimar" = lo que sigue abierto sin puntaje. Los tickets ya resueltos sin puntaje no son pendientes: van aparte (no suman a la velocidad).
   const unestimated = [
-    ...(showTickets ? tickets.filter(t=>!t.fibonacci_score && statusGroup(t.status)!=="Sin empezar").map(t=>({ id:t.id, label:t.title, kind:"ticket" })) : []),
+    ...(showTickets ? tickets.filter(t=>!t.fibonacci_score && !["Sin empezar","Cerrados"].includes(statusGroup(t.status))).map(t=>({ id:t.id, label:t.title, kind:"ticket" })) : []),
     ...(showDev ? devTasks.filter(t=>!t.fibonacci_score && t.stage!=="Backlog").map(t=>({ id:t.id, label:t.title, kind:"dev" })) : []),
   ];
+  const closedUnscored = showTickets ? tickets.filter(t=>!t.fibonacci_score && statusGroup(t.status)==="Cerrados") : [];
 
   return (
     <>
@@ -3767,7 +3769,7 @@ function DevsMetricsView({ tickets, ticketHistory, devTasks, devTaskHistory, ass
       <div style={{ display:"flex",gap:16,flexWrap:"wrap" }}>
         <div className="spicy-card" style={{ flex:"1 1 320px" }}>
           <div style={{ fontSize:14,fontWeight:600,color:"#111",marginBottom:14 }}>Velocidad — puntos cerrados por semana <span style={{ fontSize:11,color:"#aaa",fontWeight:400 }}>(soporte vs. producto)</span></div>
-          {closedWithoutScore>0 && <div style={{ fontSize:11,color:"#D97706",marginBottom:10 }}>⚠ {closedWithoutScore} {closedWithoutScore===1?"cierre sin puntaje no suma":"cierres sin puntaje no suman"} (ver "Sin estimar").</div>}
+          {closedWithoutScore>0 && <div style={{ fontSize:11,color:"#D97706",marginBottom:10 }}>⚠ {closedWithoutScore} {closedWithoutScore===1?"cierre sin puntaje no suma":"cierres sin puntaje no suman"} (abajo, en "Cerrados sin puntaje").</div>}
           {velocityByWeek.length===0 && <div style={{ fontSize:13,color:"#bbb",textAlign:"center",padding:"1rem" }}>Sin datos todavía.</div>}
           {velocityByWeek.map(w=>(
             <div key={w.week} style={{ marginBottom:12 }}>
@@ -3830,7 +3832,7 @@ function DevsMetricsView({ tickets, ticketHistory, devTasks, devTaskHistory, ass
       </div>
 
       <div className="spicy-card" style={{ marginTop:16 }}>
-        <div style={{ fontSize:14,fontWeight:600,color:"#111",marginBottom:14 }}>Sin estimar <span style={{ fontSize:11,color:"#aaa",fontWeight:400 }}>— en curso o cerrados sin puntaje Fibonacci</span></div>
+        <div style={{ fontSize:14,fontWeight:600,color:"#111",marginBottom:14 }}>Sin estimar <span style={{ fontSize:11,color:"#aaa",fontWeight:400 }}>— en curso sin puntaje Fibonacci</span></div>
         {unestimated.length===0 && <div style={{ fontSize:13,color:"#bbb",textAlign:"center",padding:"1rem" }}>Nada sin estimar. 🎉</div>}
         {unestimated.map(u=>(
           <div key={u.kind+u.id} className="spicy-table-row" style={{ cursor:"pointer" }} onClick={()=>setView(u.kind==="ticket"?"tickets":"devtasks")}>
@@ -3839,12 +3841,26 @@ function DevsMetricsView({ tickets, ticketHistory, devTasks, devTaskHistory, ass
           </div>
         ))}
       </div>
+
+      {closedUnscored.length>0 && (
+        <details className="spicy-card" style={{ marginTop:16 }}>
+          <summary style={{ fontSize:14,fontWeight:600,color:"#111",cursor:"pointer" }}>Cerrados sin puntaje <span style={{ fontSize:11,color:"#aaa",fontWeight:400 }}>— {closedUnscored.length} ya resueltos: no son pendientes, pero no suman a la velocidad</span></summary>
+          <div style={{ marginTop:10 }}>
+            {closedUnscored.map(t=>(
+              <div key={t.id} className="spicy-table-row" style={{ cursor:"pointer" }} onClick={()=>setView("tickets")}>
+                <span style={{ flex:1,fontSize:13,color:"#111" }}>{t.title}</span>
+                <span style={{ fontSize:11,color:"#999" }}>{t.status}</span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
     </>
   );
 }
 
 // ── Tasks View (Kanban + Calendario) ────────────────────────────────────────
-function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks, currentUserEmail, currentUserId, onRefresh, openId, onOpenHandled }) {
+function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks, currentUserEmail, currentUserId, onRefresh, openId, onOpenHandled, setView }) {
   const { canWriteOps: canCreate, canDeleteOps: canRemove } = useContext(RoleContext);
   const todayISO = new Date().toISOString().split("T")[0];
   const emptyForm = () => ({ title:"", start_date:todayISO, end_date:todayISO, assigneeIds:currentUserId?[currentUserId]:[], priority:"Media", description:"" }); // quien crea la tarea queda como responsable
@@ -4163,7 +4179,7 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
             {detail.source==="followup" && (
               <div style={{ display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",background:"#EEF4FF",border:"1px solid #C7D8FB",borderRadius:10,padding:"8px 12px",fontSize:12,color:"#2B4C8C" }}>
                 <span style={{ flex:1,minWidth:200 }}>Se creó sola desde <b>Seguimiento de clientes</b>. Se finaliza cuando registrás el contacto ahí.</span>
-                <button type="button" className="spicy-btn-secondary" style={{ padding:"4px 10px",fontSize:12 }} onClick={()=>{ setDetail(null); window.location.hash="#/seguimiento"; }}>Ir a Seguimiento →</button>
+                <button type="button" className="spicy-btn-secondary" style={{ padding:"4px 10px",fontSize:12 }} onClick={()=>{ setDetail(null); if (setView) setView("seguimiento"); else window.location.hash="#/seguimiento"; }}>Ir a Seguimiento →</button>
               </div>
             )}
 
@@ -6536,7 +6552,7 @@ export default function SpicyFinanzas() {
       {view==="inicio"&&<InicioView myOpenTickets={myOpenTickets} myOpenDevTasks={myOpenDevTasks} myOpenTasks={myOpenTasks} ticketHistory={ticketStatusHistory} devTaskHistory={devTaskStatusHistory} comments={comments} currentUserEmail={session.user.email} canSeeOperaciones={canSeeSection("Operaciones")} canSeeDevs={canSeeSection("Devs")} setView={setView} followup={followup} meId={session.user.id} onboarding={onboarding} me={meUser} sb={sb} canSeeCrm={canSeeSection("CRM")} canSeeMetrics={canSeeSection("Métricas")} onOpenItem={openAgendaItem}/>}
       {view==="opsdash"&&<OperationsSummaryView tickets={tickets} tasks={tasks} statusHistory={ticketStatusHistory} assignees={entityAssignees} allUsers={allUsers} setView={setView}/>}
       {view==="tickets"&&<TicketsView tickets={tickets} statusHistory={ticketStatusHistory} allUsers={allUsers} currentUserEmail={session.user.email} currentUserId={session.user.id} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} devTasks={devTasks} setView={setView} onRefresh={loadAll} openId={pendingLink?.type==="ticket"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} followup={followup} clientLinks={clientLinks}/>}
-      {view==="tasks"&&<TasksView tasks={tasks} allUsers={allUsers} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} currentUserEmail={session.user.email} currentUserId={session.user.id} onRefresh={refreshAndSyncCalendar} openId={pendingLink?.type==="task"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)}/>}
+      {view==="tasks"&&<TasksView tasks={tasks} allUsers={allUsers} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} currentUserEmail={session.user.email} currentUserId={session.user.id} onRefresh={refreshAndSyncCalendar} openId={pendingLink?.type==="task"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} setView={setView}/>}
       {view==="ideas"&&<IdeasApp openId={pendingLink?.type==="idea"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} sb={sb} ideas={ideas} votes={ideaVotes} images={ideaImages} devTasks={devTasks} allUsers={allUsers} me={{ id:session.user.id, email:session.user.email }}
         canTriage={canWriteOps(role)} canDelete={canDeleteOps(role)} canSeeDevs={canSeeSection("Devs")} onRefresh={loadAll}
         onOpenDevTask={(id)=>{ setPendingLink({ type:"dev_task", id }); setView("devtasks"); }}
