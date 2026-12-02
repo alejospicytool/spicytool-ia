@@ -6266,9 +6266,7 @@ export default function SpicyFinanzas() {
   const curMK=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`;
   const referralOwed=txns.filter(t=>t.type==="income"&&t.referrer_id&&monthKey(t.date)===curMK).reduce((s,t)=>s+Number(t.amount),0)*COMMISSION_RATE;
 
-  const urgentTicketsCount = tickets.filter(t=>t.category==="Bloqueante" && statusGroup(t.status)!=="Cerrados").length;
   const todayISOForTasks = new Date().toISOString().split("T")[0];
-  const overdueTasksCount = tasks.filter(t=>t.end_date<todayISOForTasks && !["Finalizado","Archivado"].includes(t.stage)).length;
 
   // Al cerrar sesión, `session` pasa a null y esta parte todavía se ejecuta antes de mostrar el login: por eso se lee con ?. (si no, tira error).
   const myUid = session?.user?.id;
@@ -6279,6 +6277,11 @@ export default function SpicyFinanzas() {
   const myOpenDevTasks = devTasks.filter(t=>myAssignedDevTaskIds.has(t.id) && !DEV_TASK_STAGES_CERRADOS.includes(t.stage));
   const myOpenTasks    = tasks.filter(t=>myAssignedTaskIds.has(t.id) && !["Finalizado","Archivado"].includes(t.stage));
   const myAssignedCount = myOpenTickets.length + myOpenDevTasks.length + myOpenTasks.length;
+  // Burbujas del menú: lo MÍO (igual que el tablero, que por defecto muestra "mis" tickets y tareas), no el total del equipo.
+  // En tickets también cuentan los bloqueantes que no tienen a nadie asignado: no pueden quedar sin dueño.
+  const assignedTicketIds = new Set(entityAssignees.filter(a=>a.entity_type==="ticket").map(a=>a.entity_id));
+  const urgentTicketsCount = tickets.filter(t=>t.category==="Bloqueante" && statusGroup(t.status)!=="Cerrados" && (myAssignedTicketIds.has(t.id) || !assignedTicketIds.has(t.id))).length;
+  const overdueTasksCount = myOpenTasks.filter(t=>t.end_date<todayISOForTasks).length;
   const meUser = allUsers.find(u=>u.user_id===session?.user?.id) || { email: session?.user?.email };
   const onboardingDue = pasosParaHacer(onboarding, new Date(), r=>esMio(r, meUser)).length;
   const seguimientoDue = seguimientoResumen(followup, new Date().toLocaleDateString("en-CA",{timeZone:"America/Argentina/Buenos_Aires"}), session?.user?.id || null).toca;
@@ -6359,8 +6362,8 @@ export default function SpicyFinanzas() {
                     {NAV_LABELS[v]}
                     {v==="referrals"&&referralOwed>0&&<span className="spicy-nav-badge">{fmt(referralOwed)}</span>}
                     {v==="inicio"&&myAssignedCount>0&&<span className="spicy-nav-badge">{myAssignedCount}</span>}
-                    {v==="tickets"&&urgentTicketsCount>0&&<span className="spicy-nav-badge">{urgentTicketsCount}</span>}
-                    {v==="tasks"&&overdueTasksCount>0&&<span className="spicy-nav-badge">{overdueTasksCount}</span>}
+                    {v==="tickets"&&urgentTicketsCount>0&&<span className="spicy-nav-badge" title="Tickets bloqueantes abiertos tuyos o sin responsable">{urgentTicketsCount}</span>}
+                    {v==="tasks"&&overdueTasksCount>0&&<span className="spicy-nav-badge" title="Tareas tuyas vencidas">{overdueTasksCount}</span>}
                     {v==="onboarding"&&onboardingDue>0&&<span className="spicy-nav-badge" title="Pasos de onboarding tuyos para hoy o vencidos">{onboardingDue}</span>}
                     {v==="seguimiento"&&seguimientoDue>0&&<span className="spicy-nav-badge" title="Clientes que te toca contactar esta semana">{seguimientoDue}</span>}
                   </button>
