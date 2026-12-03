@@ -233,6 +233,10 @@ function QuickCapture({ sb, me, onCreated }) {
 // ── Pantalla principal ──────────────────────────────────────────────────────────────────────────────────────────────
 export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers, me, canTriage, canDelete, canSeeDevs, onOpenDevTask, onRefresh, renderComments, openId = null, onOpenHandled = null }) {
   const [fType, setFType] = useState(""), [fPrio, setFPrio] = useState(""), [mine, setMine] = useState(false), [q, setQ] = useState("");
+  const [fStatus, setFStatus] = useState("");
+  // Vista: cuadrícula (todas las ideas juntas) o tablero por estado. Se acuerda la última elegida en este navegador.
+  const [mode, setModeState] = useState(() => { try { return localStorage.getItem("ideas_view") === "board" ? "board" : "grid"; } catch { return "grid"; } });
+  const setMode = (m) => { setModeState(m); try { localStorage.setItem("ideas_view", m); } catch { /* sin almacenamiento: no pasa nada */ } };
   const [detailId, setDetailId] = useState(null);
   // Abrir una idea pedida desde afuera (buscador global).
   useEffect(() => {
@@ -257,6 +261,9 @@ export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers,
       && (!t || [i.title, i.description, i.requested_by, i.author_email].some((x) => String(x || "").toLowerCase().includes(t))));
   }, [ideas, votes, fType, fPrio, mine, q, me.id]);
   const byColumn = (col) => shown.filter((i) => displayStatus(i, taskOf(i)).column === col);
+  // Cuadrícula: las vivas primero (mismo orden de prioridad y votos) y al final las hechas y descartadas.
+  const isClosed = (i) => { const c = displayStatus(i, taskOf(i)).column; return c === "hecha" || c === "descartada"; };
+  const gridList = shown.filter((i) => !fStatus || displayStatus(i, taskOf(i)).column === fStatus).sort((a, b) => Number(isClosed(a)) - Number(isClosed(b)));
 
   async function toggleVote(idea) {
     const had = hasVoted(votes, idea.id, me.id);
@@ -315,20 +322,23 @@ export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers,
   }
 
   const detail = detailId ? ideas.find((i) => i.id === detailId) : null;
-  const card = (idea) => {
+  const card = (idea, grid = false) => {
     const ds = displayStatus(idea, taskOf(idea)), imgs = imagesOf(idea.id), t = typeInfo(idea.type), voted = hasVoted(votes, idea.id, me.id);
+    const colLabel = IDEA_COLUMNS.find((c) => c.key === ds.column)?.label;
     return (
-      <div key={idea.id} onClick={() => setDetailId(idea.id)} style={{ background: "white", border: "1px solid #EBEBEB", borderRadius: 10, padding: 10, marginBottom: 8, cursor: "pointer", boxShadow: "0 1px 2px rgba(0,0,0,0.03)" }}>
-        {imgs[0] && <div style={{ marginBottom: 8 }}><Thumb sb={sb} path={imgs[0].storage_path} name={imgs[0].file_name} height={86} /></div>}
+      <div key={idea.id} onClick={() => setDetailId(idea.id)} style={{ background: "white", border: "1px solid #EBEBEB", borderRadius: 10, padding: grid ? 12 : 10, marginBottom: grid ? 0 : 8, cursor: "pointer", boxShadow: "0 1px 2px rgba(0,0,0,0.03)", ...(grid ? { display: "flex", flexDirection: "column", opacity: isClosed(idea) ? 0.72 : 1 } : {}) }}>
+        {imgs[0] && <div style={{ marginBottom: 8 }}><Thumb sb={sb} path={imgs[0].storage_path} name={imgs[0].file_name} height={grid ? 120 : 86} /></div>}
         <div style={{ fontSize: 13, fontWeight: 600, color: "#111", overflowWrap: "anywhere" }}>{idea.title}</div>
         <div style={{ display: "flex", gap: 5, flexWrap: "wrap", margin: "6px 0" }}>
+          {grid && <Chip color="#111" bg="#EEF0F3" title="Estado">{colLabel}</Chip>}
           {priorityInfo(idea.priority) && <Chip color={priorityInfo(idea.priority).color} bg={priorityInfo(idea.priority).bg} title="Prioridad">⚑ {priorityInfo(idea.priority).label}</Chip>}
           <Chip>{t.emoji} {t.label}</Chip>
           {ds.detail && <Chip color="#533AB7" bg="#F1EEFB">{ds.detail}</Chip>}
           {imgs.length > 1 && <Chip title="Imágenes adjuntas">🖼 {imgs.length}</Chip>}
         </div>
+        {grid && idea.description && <div style={{ fontSize: 12, color: "#666", margin: "0 0 6px", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", overflowWrap: "anywhere" }}>{idea.description}</div>}
         <div style={{ fontSize: 11, color: "#999" }}>{nameOf(idea)}{idea.requested_by ? ` · pedida por ${idea.requested_by}` : ""}</div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, gap: 6 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "auto", paddingTop: 8, gap: 6 }}>
           <button onClick={(e) => { e.stopPropagation(); toggleVote(idea); }} aria-pressed={voted} aria-label={voted ? "Quitar mi voto" : "Votar esta idea"} style={{ border: `1px solid ${voted ? RED : "#E0E0E0"}`, background: voted ? "#FEF0F0" : "white", color: voted ? RED : "#666", borderRadius: 14, padding: "2px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>👍 {voteCount(votes, idea.id)}</button>
           {canTriage && (idea.status === "nueva" || idea.status === "evaluacion") && (
             <button className="spicy-btn-secondary" disabled={busyId === idea.id} onClick={(e) => { e.stopPropagation(); sendToDevs(idea); }} style={{ padding: "3px 9px", fontSize: 11 }}>{busyId === idea.id ? "Enviando…" : "Enviar a Devs →"}</button>
@@ -358,11 +368,31 @@ export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers,
           {IDEA_PRIORITIES.map((p) => <option key={p.key} value={p.key}>⚑ {p.label}</option>)}
           <option value="sin">Sin prioridad</option>
         </select>
+        {mode === "grid" && (
+          <select aria-label="Filtrar por estado" className="spicy-select" value={fStatus} onChange={(e) => setFStatus(e.target.value)}>
+            <option value="">Todos los estados</option>
+            {IDEA_COLUMNS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+          </select>
+        )}
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Solo las mías</label>
         <input aria-label="Buscar idea" className="spicy-input" placeholder="Buscar idea…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 220 }} />
-        <span style={{ fontSize: 12, color: "#aaa" }}>{shown.length} de {ideas.length} ideas</span>
+        <span style={{ fontSize: 12, color: "#aaa" }}>{(mode === "grid" ? gridList : shown).length} de {ideas.length} ideas</span>
+        <div role="group" aria-label="Vista de las ideas" style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
+          {[["grid", "▦ Cuadrícula"], ["board", "☰ Tablero"]].map(([k, label]) => (
+            <button key={k} type="button" aria-pressed={mode === k} onClick={() => setMode(k)} style={{ padding: "5px 12px", borderRadius: 8, border: `1px solid ${mode === k ? RED : "#E0E0E0"}`, background: mode === k ? "#FEF0F0" : "white", color: mode === k ? RED : "#555", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{label}</button>
+          ))}
+        </div>
       </div>
 
+      {mode === "grid" ? (
+        gridList.length === 0 ? (
+          <div style={{ background: "#F7F7F8", border: "1px solid #EBEBEB", borderRadius: 12, padding: 32, textAlign: "center", color: "#999", fontSize: 14 }}>{ideas.length === 0 ? "Todavía no hay ideas. Cargá la primera arriba." : "No hay ideas que coincidan con los filtros."}</div>
+        ) : (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 12, alignItems: "stretch" }}>
+            {gridList.map((i) => card(i, true))}
+          </div>
+        )
+      ) : (
       <div style={{ overflowX: "auto", paddingBottom: 8 }}>
         <div style={{ display: "flex", gap: 12, minWidth: IDEA_COLUMNS.length * 236 }}>
           {IDEA_COLUMNS.map((col) => {
@@ -377,6 +407,7 @@ export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers,
           })}
         </div>
       </div>
+      )}
 
       {detail && <IdeaDetail key={detail.id} sb={sb} idea={detail} images={imagesOf(detail.id)} votes={votes} me={me} nameOf={nameOf} task={taskOf(detail)} canTriage={canTriage} canDelete={canDelete} canSeeDevs={canSeeDevs}
         busy={busyId === detail.id} onClose={() => setDetailId(null)} onVote={() => toggleVote(detail)} onSetStatus={(s) => setStatus(detail, s)} onSetPriority={(p) => setPriority(detail, p)} onSend={() => sendToDevs(detail)} onRemove={() => removeIdea(detail)}
