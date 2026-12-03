@@ -64,7 +64,7 @@ export default function RevenueApp({ sb, view, setView, readOnly = false, canSeg
   const allRows = useMemo(() => (data ? monthlyRows({ history: data.history, customers: data.customers, events: data.events, now }) : []), [data, now]);
   const rows = useMemo(() => periodRows(allRows, period, now), [allRows, period, now]);
   const alerts = useMemo(() => (data ? [...healthAlerts({ plans: data.plans, runs: data.runs, events: data.events, now }), ...cobroAlerts({ subs: data.subs, customers: data.customers, now })] : []), [data, now]);
-  const go = (tab) => setView(tab === "planes" ? "metrics_plans" : tab === "clientes" ? "metrics_customers" : "metrics");
+  const go = (tab) => setView(tab === "planes" ? "metrics_plans" : tab === "clientes" ? "metrics_customers" : tab === "conciliacion" ? "metrics_reconcile" : "metrics");
 
   if (error) return <div style={{ padding: "3rem 1rem", textAlign: "center", color: "#EF3E3E", fontSize: 14 }}>No se pudieron cargar las métricas: {error}. Si es la primera vez, falta aplicar supabase_revenue.sql en Supabase.</div>;
   if (!data) return <div style={{ padding: "3rem 1rem", textAlign: "center", color: "#888", fontSize: 14 }}>Cargando métricas...</div>;

@@ -34,7 +34,7 @@ import MisPendientes from "./inicio/MisPendientes.jsx";
 import OrganigramaView from "./organigrama/OrganigramaView.jsx";
 import {
   NOTE_KINDS, NOTE_VISIBILITY, MEETING_BLOCKS, kindInfo, visibilityInfo, taggableUsers, emptyNoteForm, formFromNote, formText,
-  buildNotePayload, sortNotes, filterNotes, fmtDay, hasBlocks,
+  buildNotePayload, sortNotes, filterNotes, fmtDay, fmtDayLong, hasBlocks, switchKind,
 } from "./notes/notesLogic.js";
 import CobrosCard from "./inicio/CobrosCard.jsx";
 import { useCobrosRechazados } from "./inicio/useCobrosRechazados.js";
@@ -4287,7 +4287,6 @@ function NotesView({ notes, allUsers, currentUserId, currentUserEmail, isAdmin, 
     </div>
   );
   const chip = (text, color="#555", bg="#F4F4F5") => <span style={{ fontSize:11,fontWeight:600,color,background:bg,borderRadius:20,padding:"2px 8px",whiteSpace:"nowrap" }}>{text}</span>;
-  const taggedChips = (ids) => ids.map(id => nameOf(id)).filter(Boolean);
   const overlay = { position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20 };
 
   return (
@@ -4323,22 +4322,34 @@ function NotesView({ notes, allUsers, currentUserId, currentUserEmail, isAdmin, 
           {notes.length===0 ? "Todavía no hay notas. Creá la primera." : "No hay notas que coincidan con los filtros."}
         </div>
       ) : (
-        <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
+        <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fill, minmax(300px, 1fr))",gap:14,alignItems:"stretch" }}>
           {visible.map(n=>{
-            const k = kindInfo(n.kind), v = visibilityInfo(n.visibility);
-            const names = taggedChips(n.tagged_user_ids||[]);
-            const preview = n.kind==="reunion" ? (n.blocks?.temas || n.content) : n.content;
+            const k = kindInfo(n.kind), v = visibilityInfo(n.visibility), isMeeting = n.kind==="reunion";
+            const tagged = (n.tagged_user_ids||[]).map(id=>nameOf(id)).filter(Boolean);
             return (
-              <div key={n.id} className="spicy-card" onClick={()=>setDetail(n)} style={{ padding:16,cursor:"pointer",display:"flex",flexDirection:"column",gap:4 }}>
-                <div style={{ display:"flex",alignItems:"center",gap:8,flexWrap:"wrap" }}>
-                  <div style={{ fontSize:15,fontWeight:700,color:"#111" }}>{n.title}</div>
-                  {n.kind==="reunion" && chip(`${k.emoji} ${k.label}`, "#533AB7", "#F1EEFB")}
-                  {n.visibility!=="todos" && chip(`${v.emoji} ${v.short}`)}
+              <div key={n.id} onClick={()=>setDetail(n)} role="button" tabIndex={0} onKeyDown={e=>{ if (e.key==="Enter"||e.key===" ") { e.preventDefault(); setDetail(n); } }}
+                style={{ background:"white",border:"1px solid #EBEBEB",borderTop:`3px solid ${isMeeting ? "#533AB7" : "#E5E5E5"}`,borderRadius:12,padding:"14px 16px",cursor:"pointer",display:"flex",flexDirection:"column",gap:8,boxShadow:"0 1px 3px rgba(0,0,0,0.04)",minHeight:170 }}>
+                <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:8 }}>
+                  <span style={{ fontSize:12,fontWeight:600,color:"#111" }}>📅 {fmtDayLong(n.note_date||String(n.created_at).slice(0,10))}</span>
+                  <span style={{ display:"flex",gap:5 }}>
+                    {isMeeting && chip(`${k.emoji} ${k.label}`, "#533AB7", "#F1EEFB")}
+                    {n.visibility!=="todos" && chip(`${v.emoji} ${v.short}`)}
+                  </span>
                 </div>
-                {preview && <div style={{ fontSize:13,color:"#666",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{preview}</div>}
-                <div style={{ fontSize:11,color:"#999",marginTop:2 }}>
-                  📅 {fmtDay(n.note_date||String(n.created_at).slice(0,10))} · {authorName(n)}
-                  {names.length>0 && <> · 👥 {names.slice(0,3).join(", ")}{names.length>3 ? ` +${names.length-3}` : ""}</>}
+                <div style={{ fontSize:16,fontWeight:700,color:"#111",lineHeight:1.25,overflowWrap:"anywhere",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden" }}>{n.title}</div>
+                {n.content
+                  ? <div style={{ fontSize:13,color:"#555",lineHeight:1.45,whiteSpace:"pre-line",overflowWrap:"anywhere",display:"-webkit-box",WebkitLineClamp:5,WebkitBoxOrient:"vertical",overflow:"hidden" }}>{n.content}</div>
+                  : <div style={{ fontSize:13,color:"#bbb",fontStyle:"italic" }}>Sin contenido</div>}
+                <div style={{ marginTop:"auto",paddingTop:8,borderTop:"1px solid #F3F3F3",display:"flex",justifyContent:"space-between",alignItems:"center",gap:8 }}>
+                  <span style={{ display:"flex",alignItems:"center",gap:6,fontSize:12,color:"#777",minWidth:0 }}>
+                    <Avatar name={authorName(n)} size={22}/><span style={{ overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{authorName(n)}</span>
+                  </span>
+                  {tagged.length>0 && (
+                    <span title={tagged.join(", ")} style={{ display:"flex",alignItems:"center",gap:3,flexShrink:0 }}>
+                      {tagged.slice(0,3).map((nm,i)=><span key={i} style={{ marginLeft:i?-6:0,display:"inline-flex",border:"2px solid white",borderRadius:"50%" }}><Avatar name={nm} size={22}/></span>)}
+                      {tagged.length>3 && <span style={{ fontSize:11,color:"#888",marginLeft:2 }}>+{tagged.length-3}</span>}
+                    </span>
+                  )}
                 </div>
               </div>
             );
@@ -4353,10 +4364,10 @@ function NotesView({ notes, allUsers, currentUserId, currentUserEmail, isAdmin, 
               {editingId ? "Editar" : "Nueva"} {form.kind==="reunion" ? "reunión" : "nota"}
             </div>
             <form onSubmit={saveForm} style={{ display:"flex",flexDirection:"column",gap:12 }}>
-              {!editingId && (
+              {(
                 <div style={{ display:"flex",gap:6 }} role="group" aria-label="Tipo de nota">
                   {NOTE_KINDS.map(k=>(
-                    <button key={k.key} type="button" onClick={()=>setF({ kind:k.key }, true)} aria-pressed={form.kind===k.key}
+                    <button key={k.key} type="button" onClick={()=>{ setForm(f=>switchKind(f, k.key)); setWarned(false); }} aria-pressed={form.kind===k.key}
                       className={form.kind===k.key ? "spicy-btn-primary" : "spicy-btn-secondary"} style={{ fontSize:12.5,padding:"6px 12px" }}>{k.emoji} {k.label}</button>
                   ))}
                 </div>

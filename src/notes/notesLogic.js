@@ -85,4 +85,15 @@ export function filterNotes(notes, { q = "", kind = "", personId = "", from = ""
   });
 }
 
+const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+// "3 dic 2026": la fecha corta para las tarjetas.
+export const fmtDayLong = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(iso || "") ? `${Number(iso.slice(8, 10))} ${MESES[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}` : "");
+
+// Cambiar una nota entre libre y reunión sin perder lo escrito: el texto libre pasa a "Temas hablados" y los bloques vuelven a texto corrido.
+export function switchKind(f, kind) {
+  if (!f || f.kind === kind) return f;
+  if (kind === "reunion") return { ...f, kind, blocks: hasBlocks(f.blocks) ? f.blocks : { ...emptyBlocks(), temas: f.content || "" } };
+  return { ...f, kind, content: hasBlocks(f.blocks) ? meetingContent(f.blocks) : f.content || "" };
+}
+
 export const fmtDay = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(iso || "") ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { meetingContent, cleanBlocks, hasBlocks, taggableUsers, emptyNoteForm, formFromNote, formText, buildNotePayload, canSeeNote, sortNotes, filterNotes, fmtDay, noteDay, visibilityInfo, kindInfo } from "./notesLogic.js";
+import { meetingContent, cleanBlocks, hasBlocks, taggableUsers, emptyNoteForm, formFromNote, formText, buildNotePayload, canSeeNote, sortNotes, filterNotes, fmtDay, noteDay, visibilityInfo, kindInfo, fmtDayLong, switchKind } from "./notesLogic.js";
 
 describe("bloques de reunión", () => {
   it("meetingContent arma un texto solo con los bloques que tienen algo", () => {
@@ -106,5 +106,26 @@ describe("etiquetas", () => {
     expect(visibilityInfo("rara").key).toBe("todos");
     expect(kindInfo("reunion").label).toBe("Reunión");
     expect(kindInfo(undefined).key).toBe("libre");
+  });
+});
+
+describe("fecha corta y cambio de tipo", () => {
+  it("fmtDayLong", () => {
+    expect(fmtDayLong("2026-12-03")).toBe("3 dic 2026");
+    expect(fmtDayLong("2026-11-30")).toBe("30 nov 2026");
+    expect(fmtDayLong("")).toBe("");
+  });
+  it("libre → reunión: el texto pasa a Temas hablados y no se pierde", () => {
+    const f = switchKind({ kind: "libre", title: "x", content: "- punto 1\n- punto 2", blocks: { temas: "", decisiones: "", proximos: "" } }, "reunion");
+    expect(f.kind).toBe("reunion");
+    expect(f.blocks.temas).toBe("- punto 1\n- punto 2");
+  });
+  it("reunión → libre: los bloques vuelven a texto corrido; si no hay bloques queda el contenido", () => {
+    expect(switchKind({ kind: "reunion", content: "", blocks: { temas: "A", decisiones: "B", proximos: "" } }, "libre").content).toBe("Temas hablados:\nA\n\nDecisiones:\nB");
+    expect(switchKind({ kind: "reunion", content: "viejo", blocks: { temas: "", decisiones: "", proximos: "" } }, "libre").content).toBe("viejo");
+  });
+  it("mismo tipo: no cambia nada", () => {
+    const f = { kind: "libre", content: "z" };
+    expect(switchKind(f, "libre")).toBe(f);
   });
 });

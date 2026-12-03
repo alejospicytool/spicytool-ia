@@ -1,8 +1,9 @@
 // Páginas de la sección Métricas: Overview, MRR & ARR, Churn, Retención, Pagos fallidos, Clientes, Proyección y Planes.
 import { useEffect, useMemo, useState } from "react";
 import { useAsync } from "../admin/adminHooks.js";
-import { listStripeCustomers } from "../admin/adminApi.js";
+import { listStripeCustomers, listBillingAccounts } from "../admin/adminApi.js";
 import { companyOfRevCustomer, revCustomersSummary } from "../cliente360/cliente360Logic.js";
+import { conciliarCuentas } from "./conciliacion.js";
 import { nextCharge, chargeText, upcomingCharges, groupByDay, dayLabel, fmtDiaCorto } from "./proximoCobro.js";
 import { periodKpis, customerMonthly, segmentSummary, matchSegment, projectionMonths, projectionDefaults, computeProjection, failuresSummary, reasonText, liveCustomerKeys, planUsage, movementsFor } from "./revenueMetrics.js";
 import { Kpi, PageHeader, Notice, Alerts, Modal, MonthBars, money, signed, pct, monthLabel, monthShort, fmtDate, fmtDateTime, initials } from "./revenueUi.jsx";
@@ -272,8 +273,8 @@ export function FailedPage({ d, now, sb, reload, ro = false }) {
 function useAccountLinks(sb, canSpicy) {
   const spicy = useAsync(async () => {
     if (!canSpicy) return null;
-    const [stripeLinks, manual] = await Promise.all([listStripeCustomers().catch(() => null), sb.from("client_links").select("kind,ref,company_id").eq("kind", "rev_customer").then((r) => r.data || [], () => [])]);
-    return stripeLinks ? { stripeLinks, manual } : null;
+    const [stripeLinks, manual, accounts] = await Promise.all([listStripeCustomers().catch(() => null), sb.from("client_links").select("kind,ref,company_id").eq("kind", "rev_customer").then((r) => r.data || [], () => []), listBillingAccounts().catch(() => [])]);
+    return stripeLinks ? { stripeLinks, manual, accounts } : null;
   }, "revlinks:" + canSpicy);
   const spicyData = spicy.data || null;
   return { spicyData, accountOf: (key) => (spicyData ? companyOfRevCustomer(key, spicyData.stripeLinks, spicyData.manual) : null) };
@@ -330,13 +331,20 @@ export function UpcomingPage({ d, now, sb, canSpicy = false, onOpenFicha = null 
 
 // ── Clientes ─────────────────────────────────────────────────────────────────────────────────────────
 const EMPTY = { customerKey: "", customerName: "", email: "", planPriceId: "", newPlanName: "", amount: "", currency: "usd", interval: "month", status: "active", subscriptionId: "", segment: "" };
-export function CustomersPage({ d, rows, seg, now, sb, reload, ro, roSeg = ro, canSpicy = false, onOpenFicha = null, prefill = null, onPrefillUsed = null }) {
+export function CustomersPage({ d, rows, seg, now, sb, reload, ro, roSeg = ro, canSpicy = false, onOpenFicha = null, prefill = null, onPrefillUsed = null, go = null }) {
   const [q, setQ] = useState(""), [onlyActive, setOnlyActive] = useState(true), [form, setForm] = useState(() => (prefill && !ro ? { ...EMPTY, customerName: prefill.customerName || "", email: prefill.email || "" } : null)), [busy, setBusy] = useState(false), [notice, setNotice] = useState(null), [cobro, setCobro] = useState(null);
   // Si vino de Conciliación con datos, el formulario ya se abrió con ellos: se avisa para que no se repita.
   useEffect(() => { if (prefill && onPrefillUsed) onPrefillUsed(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const customers = useMemo(() => d.customers.filter((c) => matchSegment(c, seg) && (!onlyActive || Number(c.mrr) > 0) && (!q || ((c.name || "") + " " + (c.email || "") + " " + c.key).toLowerCase().includes(q.toLowerCase()))).sort((a, b) => Number(b.mrr) - Number(a.mrr) || String(a.name).localeCompare(String(b.name))), [d.customers, seg, onlyActive, q]);
   const summary = useMemo(() => segmentSummary(d.customers), [d.customers]);
   const { accountOf, spicyData } = useAccountLinks(sb, canSpicy);
+  // Cuentas de Admin con plan que cobra y que no están en esta lista (ni por Stripe ni vinculadas): se muestran abajo para no perderlas de vista.
+  const soloAdmin = useMemo(() => {
+    if (!spicyData) return [];
+    const t = q.trim().toLowerCase();
+    return conciliarCuentas({ accounts: spicyData.accounts || [], customers: d.customers, subs: d.subs, manualLinks: spicyData.manual, stripeLinks: spicyData.stripeLinks })
+      .filter((r) => (r.kind === "stripe_ausente" || r.kind === "sin_stripe") && r.account.status !== "paused" && (!t || [r.account.name, r.account.ownerEmail, r.account.plan].some((x) => String(x || "").toLowerCase().includes(t))));
+  }, [spicyData, d.customers, d.subs, q]);
   const accountSummary = spicyData ? revCustomersSummary(customers.map((c) => c.key), spicyData.stripeLinks, spicyData.manual) : null;
   const liveMonths = useMemo(() => rows.filter((r) => r.source === "nuevo").map((r) => r.month), [rows]);
   const monthly = useMemo(() => customerMonthly(d.customers, d.events, liveMonths, now), [d.customers, d.events, liveMonths, now]);
@@ -469,6 +477,29 @@ export function CustomersPage({ d, rows, seg, now, sb, reload, ro, roSeg = ro, c
           );
         })}
       </div>
+      {soloAdmin.length > 0 && (
+        <div className="card">
+          <div className="card-title">Solo en Admin <span className="card-sub">{soloAdmin.length} {soloAdmin.length === 1 ? "cuenta" : "cuentas"} con plan pago que no {soloAdmin.length === 1 ? "está" : "están"} en esta lista</span></div>
+          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 10 }}>Figuran con plan en Admin pero Métricas no tiene su cobro: no pasaron por este Stripe o todavía no se cargaron. Cargá su cobro a mano o vinculalos a un cliente existente (en Conciliación).</div>
+          {soloAdmin.map((r) => (
+            <div key={r.account.companyId} className="customer-row">
+              <div className="customer-top">
+                <div className="avatar" style={{ borderColor: "var(--accent)" }}>{initials(r.account.name || r.account.ownerEmail)}</div>
+                <div className="customer-info">
+                  <div className="customer-name">{r.account.name || r.account.ownerEmail} <span className="badge badge-red" style={{ marginLeft: 6 }}>Solo en Admin</span></div>
+                  <div className="customer-plan">Plan en Admin: <b>{r.account.plan}</b> · {r.account.ownerEmail}</div>
+                  <div style={{ fontSize: 12, marginTop: 3, color: "var(--muted)" }}>{r.kind === "stripe_ausente" ? "Tiene cliente en Stripe, pero Métricas no lo trae." : "No hay ningún pago registrado."}</div>
+                </div>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  {onOpenFicha && <button className="btn-sm" onClick={() => onOpenFicha(r.account.companyId)}>Ver ficha 360</button>}
+                  <button className="btn-sm" disabled={ro} title="Abre el formulario con el nombre y el email ya cargados" onClick={() => { setNotice(null); setForm({ ...EMPTY, customerName: r.account.name || "", email: r.account.ownerEmail || "" }); }}>Cargar cobro a mano</button>
+                  {go && <button className="btn-sm" onClick={() => go("conciliacion")}>Vincular…</button>}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="card"><div className="card-title">Últimos cambios en clientes por fuera</div>
         {d.audit.length === 0 && <div className="empty">Sin cambios registrados.</div>}
         {d.audit.map((a) => { const b = a.before && a.before.items && a.before.items[0], n = a.after && a.after.items && a.after.items[0], c = a.after && d.customers.find((x) => x.key === a.after.customerKey); return (
