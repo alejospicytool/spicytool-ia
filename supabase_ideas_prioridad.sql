@@ -9,7 +9,7 @@ create or replace function public.ideas_priority_guard() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   if (tg_op = 'INSERT' and new.priority is not null) or (tg_op = 'UPDATE' and new.priority is distinct from old.priority) then
-    if not public.can_write_ops() then
+    if not coalesce(public.can_write_ops(), false) then
       raise exception 'Solo admin, dev o editor pueden cambiar la prioridad de una idea' using errcode = '42501';
     end if;
   end if;
