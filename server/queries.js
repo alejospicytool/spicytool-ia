@@ -1,7 +1,7 @@
 // Consultas de SOLO LECTURA a Mongo para el backoffice. Nada acá escribe, actualiza ni borra.
 // Las pantallas esperan la misma forma que tenía el simulador (src/admin/adminApi.js); la forma la fija shape.js.
 import { ObjectId } from "mongodb";
-import { matchesSearch, matchesFilters, planCounts, companiesView, stripeCustomerLinks, isOwner, sortUsersRecent, paginate, companyIdOf, isMemberOf, isCollaboratorOf, collaboratesInOf, kapsoAppsOfUser, kapsoSummary, listKapsoRows } from "../src/admin/adminLogic.js";
+import { matchesSearch, matchesFilters, planCounts, companiesView, stripeCustomerLinks, billingAccounts, isOwner, sortUsersRecent, paginate, companyIdOf, isMemberOf, isCollaboratorOf, collaboratesInOf, kapsoAppsOfUser, kapsoSummary, listKapsoRows } from "../src/admin/adminLogic.js";
 import { USER_PROJECTION, COMPANY_PROJECTION, KAPSOAPP_PROJECTION, shapeKapsoApp, CHILD, SUPPORT_PROJECTION, shapeUser, shapeCompany, shapeSupportSession, numbered } from "./shape.js";
 
 const MAX_MS = 8000;
@@ -63,6 +63,12 @@ export function makeQueries(db) {
     async listStripeCustomers() {
       const s = await snapshot();
       return stripeCustomerLinks(s.users, s.companies);
+    },
+
+    // Cuentas con plan que cobra y su cliente de Stripe (para cruzarlas con Métricas). También sale de la copia en memoria.
+    async listBillingAccounts() {
+      const s = await snapshot();
+      return billingAccounts(s.users, s.companies);
     },
 
     async listCompanies({ status = "active", search = "", plan = "", page = 1, pageSize = 8 } = {}) {

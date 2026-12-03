@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   PAID_PLANS, planOf, planLabel, isPaidPlan, validatePlanAssignment, newIdempotencyKey, formatPrice, explainWebhookError, WEBHOOK_ERRORS, validateSupportReason, buildSupportRequest, explainSupportError, SUPPORT_ERRORS, SUPPORT_ACTIONS, AUDIT_ACTIONS, expiryText, REASON_MIN, REASON_MAX, matchesSearch, escapeRegExp, sortUsersRecent, paginate, whatsappProvider, companyIdOf, isMemberOf, isCollaboratorOf, kapsoStatusInfo, kapsoAppsOfUser, kapsoSummary, kapsoQualityInfo, messagingTierLabel, incomingModeLabel, listKapsoRows,
-  validateCompanyEdit, validateContactEdit, diffFields, waLink, couponSummary, buildAuditEntry, userFullName, sortByPosition, isOwner, matchesFilters, isPaused, matchesCompanySearch, sortCompaniesByName, matchesPlan, planCounts, planOptions, NO_PLAN, companiesView, companyPlan, ownerIndex, canOfferSetupLink, explainSetupLinkError, stripeCustomerLinks, AUDIT_ACTIONS as AUDIT_ACTIONS_2,
+  validateCompanyEdit, validateContactEdit, diffFields, waLink, couponSummary, buildAuditEntry, userFullName, sortByPosition, isOwner, matchesFilters, isPaused, matchesCompanySearch, sortCompaniesByName, matchesPlan, planCounts, planOptions, NO_PLAN, companiesView, companyPlan, ownerIndex, canOfferSetupLink, explainSetupLinkError, stripeCustomerLinks, billingAccounts, hasPaidPlan, AUDIT_ACTIONS as AUDIT_ACTIONS_2,
 } from "./adminLogic.js";
 
 describe("planes y suscripciones", () => {
@@ -593,5 +593,33 @@ describe("stripeCustomerLinks: qué cuenta es de cada cliente de Stripe", () => 
     expect(stripeCustomerLinks([mk("a@x.com", ["zz"], "cus_9")], cos)[0].companyName).toBe("");
     expect(stripeCustomerLinks(null, null)).toEqual([]);
     expect(stripeCustomerLinks([null, {}], cos)).toEqual([]);
+  });
+});
+
+describe("billingAccounts: cuentas con plan que cobra", () => {
+  const cos = [
+    { _id: "c1", name: "Zeta", userEmail: "dueno@x.com", status: "active" },
+    { _id: "c2", name: "Alfa", userEmail: "free@x.com", status: "active" },
+    { _id: "c3", name: "Beta", userEmail: "custom@x.com", status: "paused" },
+    { _id: "c4", name: "Sin dueño", userEmail: "nadie@x.com", status: "active" },
+  ];
+  const u = (email, companies, plan, customerId, subId = null) => ({ email, companies, subscription: { subscriptionType: plan }, stripe: { customerId, subscriptionId: subId } });
+  const users = [
+    u("dueno@x.com", ["c1"], "SpicyPro", "cus_1", "sub_1"), u("socio@x.com", ["c1"], "Freemium", "cus_2"), u("colab@x.com", [], "Freemium", "cus_9"),
+    u("free@x.com", ["c2"], "Freemium", "cus_3"), u("custom@x.com", ["c3"], "Custom", null),
+  ];
+  it("hasPaidPlan: Freemium, free trial y sin plan no cobran; cualquier otro sí", () => {
+    expect(["Freemium", "FreeTrial", null, ""].map(hasPaidPlan)).toEqual([false, false, false, false]);
+    expect(["SpicyPro", "Custom", "Growth", "Build"].map(hasPaidPlan)).toEqual([true, true, true, true]);
+  });
+  it("incluye las que tienen plan pago (también Custom), con los clientes de Stripe de sus usuarios propios, ordenadas por nombre", () => {
+    const r = billingAccounts(users, cos);
+    expect(r.map((x) => x.name)).toEqual(["Beta", "Zeta"]);
+    expect(r[1]).toEqual({ companyId: "c1", name: "Zeta", status: "active", ownerEmail: "dueno@x.com", plan: "SpicyPro", stripeCustomerIds: ["cus_1", "cus_2"], stripeSubscriptionId: "sub_1" });
+    expect(r[0]).toMatchObject({ status: "paused", plan: "Custom", stripeCustomerIds: [] });
+  });
+  it("no incluye freemium ni companies cuyo dueño no existe, y entradas raras no rompen", () => {
+    expect(billingAccounts(users, cos).some((x) => ["Alfa", "Sin dueño"].includes(x.name))).toBe(false);
+    expect(billingAccounts(null, null)).toEqual([]);
   });
 });

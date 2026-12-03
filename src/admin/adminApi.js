@@ -58,6 +58,8 @@ export const listSupportLog = ({ search = "", page = 1, pageSize = 10 } = {}) =>
 export const listCoupons = () => http("/coupons");
 // Qué cuenta de Spicytool es de cada cliente de Stripe: [{ customerId, companyId, companyName, userEmail }].
 export const listStripeCustomers = () => http("/stripe-customers");
+// Cuentas con plan que cobra: [{ companyId, name, status, ownerEmail, plan, stripeCustomerIds, stripeSubscriptionId }].
+export const listBillingAccounts = () => http("/billing-accounts");
 export const listPrices = () => http("/prices");
 
 // Qué puede hacer quien está conectado. canAct / level / support vienen del servidor: la que manda es esa API; esto solo deshabilita botones.

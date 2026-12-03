@@ -1,5 +1,5 @@
 // Páginas de la sección Métricas: Overview, MRR & ARR, Churn, Retención, Pagos fallidos, Clientes, Proyección y Planes.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAsync } from "../admin/adminHooks.js";
 import { listStripeCustomers } from "../admin/adminApi.js";
 import { companyOfRevCustomer, revCustomersSummary } from "../cliente360/cliente360Logic.js";
@@ -330,8 +330,10 @@ export function UpcomingPage({ d, now, sb, canSpicy = false, onOpenFicha = null 
 
 // ── Clientes ─────────────────────────────────────────────────────────────────────────────────────────
 const EMPTY = { customerKey: "", customerName: "", email: "", planPriceId: "", newPlanName: "", amount: "", currency: "usd", interval: "month", status: "active", subscriptionId: "", segment: "" };
-export function CustomersPage({ d, rows, seg, now, sb, reload, ro, roSeg = ro, canSpicy = false, onOpenFicha = null }) {
-  const [q, setQ] = useState(""), [onlyActive, setOnlyActive] = useState(true), [form, setForm] = useState(null), [busy, setBusy] = useState(false), [notice, setNotice] = useState(null), [cobro, setCobro] = useState(null);
+export function CustomersPage({ d, rows, seg, now, sb, reload, ro, roSeg = ro, canSpicy = false, onOpenFicha = null, prefill = null, onPrefillUsed = null }) {
+  const [q, setQ] = useState(""), [onlyActive, setOnlyActive] = useState(true), [form, setForm] = useState(() => (prefill && !ro ? { ...EMPTY, customerName: prefill.customerName || "", email: prefill.email || "" } : null)), [busy, setBusy] = useState(false), [notice, setNotice] = useState(null), [cobro, setCobro] = useState(null);
+  // Si vino de Conciliación con datos, el formulario ya se abrió con ellos: se avisa para que no se repita.
+  useEffect(() => { if (prefill && onPrefillUsed) onPrefillUsed(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const customers = useMemo(() => d.customers.filter((c) => matchSegment(c, seg) && (!onlyActive || Number(c.mrr) > 0) && (!q || ((c.name || "") + " " + (c.email || "") + " " + c.key).toLowerCase().includes(q.toLowerCase()))).sort((a, b) => Number(b.mrr) - Number(a.mrr) || String(a.name).localeCompare(String(b.name))), [d.customers, seg, onlyActive, q]);
   const summary = useMemo(() => segmentSummary(d.customers), [d.customers]);
   const { accountOf, spicyData } = useAccountLinks(sb, canSpicy);

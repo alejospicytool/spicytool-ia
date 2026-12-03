@@ -9,6 +9,7 @@ import { RvStyles } from "./revenueUi.jsx";
 import { UPCOMING_ENABLED } from "./proximoCobro.js";
 import { cobroAlerts } from "./cobroManual.js";
 import { Overview, MrrPage, ChurnPage, RetentionPage, FailedPage, CustomersPage, UpcomingPage, ProjectionPage, PlansPage } from "./RevenuePages.jsx";
+import ConciliacionPage from "./ConciliacionPage.jsx";
 
 function useRevenueData(sb) {
   const [data, setData] = useState(null);
@@ -55,6 +56,8 @@ export default function RevenueApp({ sb, view, setView, readOnly = false, canSeg
   const { data, error, reload } = useRevenueData(sb);
   const [period, setPeriod] = useState("year");
   const [seg, setSeg] = useState("todos");
+  // Datos para abrir el formulario de "cliente por fuera" ya completado (lo pide Conciliación y lo usa Clientes al abrirse).
+  const [prefill, setPrefill] = useState(null);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(t); }, []);
 
@@ -67,7 +70,7 @@ export default function RevenueApp({ sb, view, setView, readOnly = false, canSeg
   if (!data) return <div style={{ padding: "3rem 1rem", textAlign: "center", color: "#888", fontSize: 14 }}>Cargando métricas...</div>;
 
   const done = data.events.some((e) => e.baseline) || data.runs.some((r) => r.kind === "baseline");
-  const common = { d: data, rows, allRows, seg, now, sb, reload, done, go, ro: readOnly, roSeg: readOnly && !canSegment, canSpicy, onOpenFicha };
+  const common = { d: data, rows, allRows, seg, now, sb, reload, done, go, ro: readOnly, roSeg: readOnly && !canSegment, canSpicy, onOpenFicha, prefill, onPrefillUsed: () => setPrefill(null), onNewManual: (p) => { setPrefill(p); setView("metrics_customers"); } };
   return (
     <div className="rv">
       <RvStyles />
@@ -93,6 +96,7 @@ export default function RevenueApp({ sb, view, setView, readOnly = false, canSeg
       {UPCOMING_ENABLED && view === "metrics_upcoming" && <UpcomingPage {...common} />}
       {view === "metrics_projection" && <ProjectionPage {...common} />}
       {view === "metrics_plans" && <PlansPage {...common} />}
+      {view === "metrics_reconcile" && <ConciliacionPage {...common} />}
     </div>
   );
 }

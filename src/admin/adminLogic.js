@@ -178,6 +178,32 @@ export function stripeCustomerLinks(users, companies) {
   return out;
 }
 
+// Planes que NO cobran: Freemium y free trial. Cualquier otro plan (SpicyOne/Start/Pro/ProMax, pero también Custom, Growth, Build…) se considera "con plan".
+export const FREE_PLANS = ["Freemium", "FreeTrial"];
+export const hasPaidPlan = (plan) => !!plan && !FREE_PLANS.includes(plan);
+
+// Las cuentas (companies) cuyo dueño tiene un plan que cobra, con el/los clientes de Stripe de sus usuarios propios. Sirve para cruzarlas con Métricas
+// y encontrar las que figuran con plan en Admin pero no están (o no pagan) en Métricas. El dueño es el usuario cuyo email es el de la company.
+// Devuelve [{ companyId, name, status, ownerEmail, plan, stripeCustomerIds, stripeSubscriptionId }] ordenado por nombre.
+export function billingAccounts(users, companies) {
+  const owners = ownerIndex(users);
+  const out = [];
+  for (const c of companies || []) {
+    const owner = owners.get(String((c && c.userEmail) || "").trim().toLowerCase()) || null;
+    const plan = owner ? planOf(owner) : null;
+    if (!hasPaidPlan(plan)) continue;
+    const ids = [];
+    const take = (u) => { const id = String((u && u.stripe && u.stripe.customerId) || "").trim(); if (id && !ids.includes(id)) ids.push(id); };
+    take(owner);
+    for (const u of users || []) if (u !== owner && u && Array.isArray(u.companies) && u.companies[0] === c._id) take(u);
+    out.push({
+      companyId: c._id, name: c.name || "", status: c.status, ownerEmail: owner.email || c.userEmail || "", plan, stripeCustomerIds: ids,
+      stripeSubscriptionId: (owner.stripe && owner.stripe.subscriptionId) || (owner.subscription && owner.subscription.subscriptionId) || null,
+    });
+  }
+  return out.sort((a, b) => String(a.name).localeCompare(String(b.name), "es", { sensitivity: "base" }));
+}
+
 // ── Conexiones de WhatsApp por Kapso (colección kapsoapps) ─────────────────────────────────────────────────────────
 // status en Mongo: "success" (conectada) y "pending_setup" (se creó pero falta conectar el número). Cualquier otro valor se muestra tal cual.
 export const KAPSO_STATUS = { success: { label: "Conectada", tone: "green" }, pending_setup: { label: "Pendiente de conexión", tone: "amber" } };

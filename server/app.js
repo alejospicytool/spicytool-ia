@@ -127,6 +127,8 @@ export function createApp({ queries, authenticate, authenticateUser = null, cale
   }))));
 
   app.get("/api/admin/stripe-customers", route(async (req, res) => res.json(await queries.listStripeCustomers())));
+  // Cuentas con plan que cobra (para ver cuáles no están en Métricas).
+  app.get("/api/admin/billing-accounts", route(async (req, res) => res.json(await queries.listBillingAccounts())));
 
   app.get("/api/admin/pipelines/:id/stages", route(async (req, res) => { if (needId(req, res)) res.json(await queries.getPipelineStages(req.params.id)); }));
 

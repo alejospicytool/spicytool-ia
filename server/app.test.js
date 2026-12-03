@@ -8,6 +8,7 @@ const queries = {
   getUser: vi.fn(async (id) => (id === ID ? { _id: id } : null)),
   listCompanies: vi.fn(async (a) => ({ items: [], echo: a })),
   listStripeCustomers: vi.fn(async () => [{ customerId: "cus_1", companyId: "c1", companyName: "Alfa", userEmail: "a@x.com" }]),
+  listBillingAccounts: vi.fn(async () => [{ companyId: "c1", name: "Alfa", status: "active", ownerEmail: "a@x.com", plan: "SpicyPro", stripeCustomerIds: ["cus_1"], stripeSubscriptionId: null }]),
   getCompanyBundle: vi.fn(async (id) => (id === ID ? { company: { _id: id } } : null)),
   listCompanyUsers: vi.fn(async () => []),
   getPipelineStages: vi.fn(async () => []),
@@ -74,6 +75,13 @@ describe("API del backoffice (solo lectura)", () => {
     expect(r.headers.get("cache-control")).toBe("no-store");
     expect((await r.json())[0]).toMatchObject({ customerId: "cus_1", companyId: "c1" });
     expect((await call("/api/admin/stripe-customers", { token: null })).status).toBe(401);
+  });
+  it("cuentas con plan que cobra: GET con admin, sin cachear y con 401 sin token", async () => {
+    const r = await call("/api/admin/billing-accounts");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect((await r.json())[0]).toMatchObject({ companyId: "c1", plan: "SpicyPro", stripeCustomerIds: ["cus_1"] });
+    expect((await call("/api/admin/billing-accounts", { token: null })).status).toBe(401);
   });
   it("companies: solo 'paused' o 'active'", async () => {
     expect((await (await call("/api/admin/companies?status=paused")).json()).echo.status).toBe("paused");
