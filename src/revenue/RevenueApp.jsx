@@ -10,6 +10,7 @@ import { UPCOMING_ENABLED } from "./proximoCobro.js";
 import { cobroAlerts } from "./cobroManual.js";
 import { Overview, MrrPage, ChurnPage, RetentionPage, FailedPage, CustomersPage, UpcomingPage, ProjectionPage, PlansPage } from "./RevenuePages.jsx";
 import ConciliacionPage from "./ConciliacionPage.jsx";
+import CobrosPage from "./CobrosPage.jsx";
 
 function useRevenueData(sb) {
   const [data, setData] = useState(null);
@@ -97,6 +98,7 @@ export default function RevenueApp({ sb, view, setView, readOnly = false, canSeg
       {view === "metrics_projection" && <ProjectionPage {...common} />}
       {view === "metrics_plans" && <PlansPage {...common} />}
       {view === "metrics_reconcile" && <ConciliacionPage {...common} />}
+      {view === "metrics_payments" && <CobrosPage {...common} />}
     </div>
   );
 }

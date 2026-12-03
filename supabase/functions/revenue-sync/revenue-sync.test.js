@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { subscriptionMrr, normalizeStripeSub, periodEndOf, verifyStripeSignature, handle, monthsOf, saveManualSubscription, reconcile, listOneOffPayments, mergeFailure, mergeChargeFailure, invoiceSubscriptionId, addMonthsISO, todayBA } from "./index.ts";
+import { subscriptionMrr, normalizeStripeSub, periodEndOf, verifyStripeSignature, handle, monthsOf, saveManualSubscription, reconcile, listOneOffPayments, listPayments, mergeFailure, mergeChargeFailure, invoiceSubscriptionId, addMonthsISO, todayBA } from "./index.ts";
 
 // ── Base y Stripe en memoria ───────────────────────────────────────────────────────────────────────────
 function fakeStore(over = {}) {
@@ -768,5 +768,67 @@ describe("pagos sueltos (facturas pagadas sin suscripción)", () => {
     const stripe = stripeWith([paid()]);
     expect((await handle(adminReq("oneoff", {}), deps(fakeStore(), stripe))).status).toBe(403);
     expect((await handle(cronReq("oneoff", {}), deps(fakeStore(), stripe))).status).toBe(403);
+  });
+});
+
+describe("cobros exitosos del período (ruta payments)", () => {
+  const T = (iso) => Math.floor(Date.parse(iso) / 1000);
+  const charge = (o = {}) => ({ id: "ch_1", status: "succeeded", paid: true, created: T("2026-11-28T15:00:00Z"), amount: 18000, amount_captured: 18000, amount_refunded: 0, currency: "USD", customer: { id: "cus_a", name: "Angelo", email: "a@x.com" }, invoice: null, description: "Alta plan Pro", receipt_url: "https://r/1", ...o });
+  const stripeWith = (list, calls = []) => fakeStripe([], { async *listCharges(lo, hi) { calls.push([lo, hi]); for (const c of list) yield c; } });
+  const ctxOf = (stripe) => ({ store: fakeStore(), stripe, now: () => new Date("2026-12-03T12:00:00Z"), coupons: new Map(), known: null });
+
+  it("clasifica: con factura de suscripción, factura suelta y cobro directo sin factura", async () => {
+    const list = [
+      charge({ id: "ch_sub", invoice: { id: "in_1", subscription: "sub_1" } }),
+      charge({ id: "ch_new", invoice: { id: "in_2", parent: { subscription_details: { subscription: "sub_2" } } } }),
+      charge({ id: "ch_fac", invoice: { id: "in_3", subscription: null } }),
+      charge({ id: "ch_dir" }),
+      charge({ id: "ch_str", invoice: "in_4" }),
+    ];
+    const { payments } = await listPayments(ctxOf(stripeWith(list)), "2026-11-01", "2026-11-30");
+    expect(Object.fromEntries(payments.map((p) => [p.chargeId, p.kind]))).toEqual({ ch_sub: "suscripcion", ch_new: "suscripcion", ch_fac: "factura", ch_dir: "directo", ch_str: "factura" });
+    expect(payments.find((p) => p.chargeId === "ch_sub").subscriptionId).toBe("stripe:sub_1");
+  });
+  it("con la API nueva (el cobro no trae el campo invoice) deduce el tipo por el recibo y la descripción", async () => {
+    const sinCampo = (o) => { const c = charge(o); delete c.invoice; return c; };
+    const list = [
+      sinCampo({ id: "ch_s", receipt_url: "https://pay.stripe.com/receipts/invoices/ABC?s=ap", description: "Subscription update" }),
+      sinCampo({ id: "ch_f", receipt_url: "https://pay.stripe.com/receipts/invoices/DEF?s=ap", description: "Payment for Invoice" }),
+      sinCampo({ id: "ch_d", receipt_url: "https://pay.stripe.com/receipts/payment/XYZ?s=ap", description: null }),
+    ];
+    const { payments } = await listPayments(ctxOf(stripeWith(list)), "2026-11-01", "2026-11-30");
+    expect(Object.fromEntries(payments.map((p) => [p.chargeId, p.kind]))).toEqual({ ch_s: "suscripcion", ch_f: "factura", ch_d: "directo" });
+  });
+  it("trae cliente, monto, devolución y fecha en hora argentina; deja afuera los que no salieron", async () => {
+    const list = [charge({ amount_refunded: 5000, disputed: true }), charge({ id: "ch_fail", status: "failed", paid: false }), charge({ id: "ch_pend", status: "pending", paid: false })];
+    const { payments, truncated } = await listPayments(ctxOf(stripeWith(list)), "2026-11-01", "2026-11-30");
+    expect(truncated).toBe(false);
+    expect(payments).toEqual([{ chargeId: "ch_1", paidAt: "2026-11-28", paidTs: "2026-11-28T15:00:00.000Z", customerId: "cus_a", customerKey: "stripe:cus_a", name: "Angelo", email: "a@x.com", amount: 180, refunded: 50, currency: "usd", kind: "directo", invoiceId: null, subscriptionId: null, description: "Alta plan Pro", receiptUrl: "https://r/1", disputed: true }]);
+  });
+  it("sin cliente expandido usa los datos de facturación del cobro", async () => {
+    const { payments } = await listPayments(ctxOf(stripeWith([charge({ customer: "cus_z", billing_details: { name: "Zeta", email: "z@x.com" } })])), "2026-11-01", "2026-11-30");
+    expect(payments[0]).toMatchObject({ customerKey: "stripe:cus_z", name: "Zeta", email: "z@x.com" });
+  });
+  it("el rango pedido es de día completo en Buenos Aires (03:00 UTC a 03:00 UTC del día siguiente)", async () => {
+    const calls = [];
+    await listPayments(ctxOf(stripeWith([], calls)), "2026-11-01", "2026-11-30");
+    expect(calls).toEqual([[T("2026-11-01T03:00:00Z"), T("2026-12-01T03:00:00Z")]]);
+  });
+  it("ordena con el más reciente primero", async () => {
+    const { payments } = await listPayments(ctxOf(stripeWith([charge({ id: "a", created: T("2026-11-02T10:00:00Z") }), charge({ id: "b", created: T("2026-11-20T10:00:00Z") })])), "2026-11-01", "2026-11-30");
+    expect(payments.map((p) => p.chargeId)).toEqual(["b", "a"]);
+  });
+  it("fechas inválidas, al revés o de más de 400 días → fechas_invalidas", async () => {
+    const ctx = ctxOf(stripeWith([]));
+    for (const [f, t] of [["x", "2026-11-30"], ["2026-11-30", "2026-11-01"], ["2025-01-01", "2026-12-01"], [undefined, undefined]]) await expect(listPayments(ctx, f, t)).rejects.toThrow("fechas_invalidas");
+  });
+  it("por la ruta: solo admin; sin fechas devuelve 400", async () => {
+    const stripe = stripeWith([charge()]);
+    expect((await handle(cronReq("payments", { from: "2026-11-01", to: "2026-11-30" }), deps(fakeStore(), stripe))).status).toBe(403);
+    const ok = await handle(adminReq("payments", { from: "2026-11-01", to: "2026-11-30" }), deps(fakeStore(), stripe, { isAdmin: async () => true }));
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).payments.length).toBe(1);
+    const bad = await handle(adminReq("payments", {}), deps(fakeStore(), stripe, { isAdmin: async () => true }));
+    expect(bad.status).toBe(400);
   });
 });

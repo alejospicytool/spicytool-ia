@@ -1,4 +1,4 @@
-// Métricas de revenue (reemplazo de ChartMogul). Una sola Edge Function con 6 rutas:
+// Métricas de revenue (reemplazo de ChartMogul). Una sola Edge Function con 7 rutas:
 //
 //   POST …/revenue-sync/stripe     Webhook de Stripe (verifica la firma, ignora duplicados, relee la suscripción o la factura).
 //                                  Suscripciones: customer.subscription.created/updated/deleted.
@@ -13,6 +13,8 @@
 //                                  Se usa después de clasificar planes o cargar tipos de cambio. Solo admin o cron.
 //   POST …/revenue-sync/oneoff     Pagos sueltos: facturas de Stripe pagadas SIN suscripción (ej. un primer mes cobrado con factura manual). Solo lee; no guarda nada.
 //                                  Devuelve { invoices: [...] } de los últimos `days` días (90 por defecto). Solo admin.
+//   POST …/revenue-sync/payments   Cobros exitosos de Stripe en un período (body { from, to } en fechas de Buenos Aires, hasta 400 días): suscripciones, facturas
+//                                  manuales y cobros directos sin factura (alta de plan desde el backoffice). Solo lee; no guarda nada. Solo admin.
 //   POST …/revenue-sync/manual     Alta / edición de suscripciones de clientes que pagan por fuera de Stripe, y cobros por período
 //                                  (ej. un año pagado aparte: months + paidAt, para cualquier cliente, también los de Stripe; vencen solos). Solo admin.
 //
@@ -20,7 +22,7 @@
 //   1. En los Settings de la función, DESACTIVAR "Enforce JWT Verification": Stripe y pg_cron no mandan un JWT de
 //      usuario. La seguridad la dan la firma del webhook, el secret del cron y la verificación de admin (rpc is_admin).
 //   2. Edge Functions → Secrets:
-//        STRIPE_API_KEY          clave RESTRINGIDA de solo lectura (Customers, Subscriptions, Prices, Products, Coupons, Invoices, PaymentIntents)
+//        STRIPE_API_KEY          clave RESTRINGIDA de solo lectura (Customers, Subscriptions, Prices, Products, Coupons, Invoices, PaymentIntents, Charges)
 //        STRIPE_WEBHOOK_SECRET   whsec_… (lo da Stripe al crear el endpoint)
 //        REVENUE_CRON_SECRET     un texto largo al azar (el mismo que se usa en el cron de la base)
 //      (SUPABASE_URL, SUPABASE_ANON_KEY y SUPABASE_SERVICE_ROLE_KEY ya los pone Supabase.)
@@ -260,6 +262,7 @@ export interface StripeApi {
   getInvoice(id: string): Promise<any | null>; // con el payment_intent expandido para leer el motivo del rechazo
   listOpenInvoices(): AsyncIterable<any>;
   listPaidInvoices?(sinceUnix: number): AsyncIterable<any>; // facturas pagadas creadas desde esa fecha (para los pagos sueltos)
+  listCharges?(fromUnix: number, toUnixExclusive: number): AsyncIterable<any>; // cobros de Stripe creados en ese rango (con cliente y factura expandidos)
   getCustomer?(id: string): Promise<any | null>; // opcional: para ponerle nombre y mail a un cliente que solo conocemos por un cobro rechazado
 }
 
@@ -413,6 +416,48 @@ export async function listOneOffPayments(ctx: Ctx, days = 90): Promise<OneOffPay
     });
   }
   return out.sort((a, b) => b.paidAt.localeCompare(a.paidAt));
+}
+
+// Cobros exitosos de Stripe en un período, tal cual entraron: lo que Métricas no guarda (solo guarda suscripciones y fallos). Se lee en vivo, no se guarda nada.
+// kind: 'suscripcion' (factura de una suscripción) · 'factura' (factura manual o link de pago, sin suscripción) · 'directo' (cobro sin factura, ej. alta de plan desde el backoffice).
+export type PaymentRow = {
+  chargeId: string; paidAt: string; paidTs: string; customerId: string | null; customerKey: string | null; name: string | null; email: string | null;
+  amount: number; refunded: number; currency: string; kind: "suscripcion" | "factura" | "directo";
+  invoiceId: string | null; subscriptionId: string | null; description: string | null; receiptUrl: string | null; disputed: boolean;
+};
+export const PAYMENTS_MAX_DAYS = 400, PAYMENTS_MAX_ROWS = 3000;
+const addDaysISO = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+export async function listPayments(ctx: Ctx, from: string, to: string): Promise<{ payments: PaymentRow[]; truncated: boolean }> {
+  if (!DAY_RE.test(String(from)) || !DAY_RE.test(String(to)) || Number.isNaN(Date.parse(from + "T00:00:00Z")) || Number.isNaN(Date.parse(to + "T00:00:00Z")) || from > to
+    || Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z") > PAYMENTS_MAX_DAYS * 86400000) throw new Error("fechas_invalidas");
+  const out: PaymentRow[] = [];
+  let truncated = false;
+  if (!ctx.stripe.listCharges) return { payments: out, truncated };
+  // Buenos Aires es UTC-3: el día "from" empieza a las 03:00 UTC y el día "to" termina cuando empieza el siguiente
+  const lo = Date.parse(from + "T03:00:00Z") / 1000, hi = Date.parse(addDaysISO(to, 1) + "T03:00:00Z") / 1000;
+  for await (const ch of ctx.stripe.listCharges(lo, hi)) {
+    if (ch.status !== "succeeded" || ch.paid === false) continue;
+    if (out.length >= PAYMENTS_MAX_ROWS) { truncated = true; break; }
+    const cus = typeof ch.customer === "string" ? ch.customer : ch.customer?.id || null;
+    const cust = typeof ch.customer === "object" && ch.customer ? ch.customer : null;
+    const inv = ch.invoice && typeof ch.invoice === "object" ? ch.invoice : null;
+    const invoiceId = typeof ch.invoice === "string" ? ch.invoice : inv?.id || null;
+    const subId = inv ? invoiceSubscriptionId(inv) : null;
+    // Las versiones nuevas de la API de Stripe ya no traen `invoice` en el cobro (el campo falta, no es null). En ese caso se deduce del recibo
+    // (los de facturas son /receipts/invoices/…) y de la descripción ("Subscription update/creation…" = suscripción).
+    const sinCampo = ch.invoice === undefined;
+    const porRecibo = sinCampo && /\/receipts\/invoices\//.test(String(ch.receipt_url || ""));
+    const kind: PaymentRow["kind"] = invoiceId ? (subId ? "suscripcion" : "factura") : porRecibo ? (/^subscription/i.test(String(ch.description || "")) ? "suscripcion" : "factura") : "directo";
+    out.push({
+      chargeId: ch.id, paidAt: todayBA(new Date(ch.created * 1000)), paidTs: new Date(ch.created * 1000).toISOString(),
+      customerId: cus, customerKey: cus ? `stripe:${cus}` : null,
+      name: cust?.name || ch.billing_details?.name || inv?.customer_name || null, email: cust?.email || ch.billing_details?.email || ch.receipt_email || inv?.customer_email || null,
+      amount: (Number(ch.amount_captured ?? ch.amount) || 0) / 100, refunded: (Number(ch.amount_refunded) || 0) / 100, currency: String(ch.currency || "usd").toLowerCase(),
+      kind, invoiceId, subscriptionId: subId,
+      description: ch.description || inv?.lines?.data?.[0]?.description || null, receiptUrl: ch.receipt_url || null, disputed: !!ch.disputed,
+    });
+  }
+  return { payments: out.sort((a, b) => b.paidTs.localeCompare(a.paidTs)), truncated };
 }
 
 // Chequeo nocturno (baseline = false) y carga inicial (baseline = true).
@@ -615,13 +660,17 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       if (!adminOk) return reply({ error: "forbidden" }, 403);
       return reply({ invoices: await listOneOffPayments(ctx, body.days) });
     }
+    if (route === "payments") {
+      if (!adminOk) return reply({ error: "forbidden" }, 403);
+      return reply(await listPayments(ctx, body.from, body.to));
+    }
     if (route === "manual") {
       if (!adminOk) return reply({ error: "forbidden" }, 403); // la carga manual necesita saber QUIÉN la hizo
       return reply(await saveManualSubscription(ctx, body, userIdOf(req)));
     }
   } catch (e) {
     const msg = String((e as Error).message || e);
-    const known = /^(monto_invalido|intervalo_invalido|estado_invalido|cliente_requerido|cliente_invalido|plan_inexistente|suscripcion_invalida|meses_invalidos|fecha_invalida|cobro_vencido|reemplazo_invalido|planes_sin_clasificar|baseline_ya_hecho)$/.test(msg);
+    const known = /^(monto_invalido|intervalo_invalido|estado_invalido|cliente_requerido|cliente_invalido|plan_inexistente|suscripcion_invalida|meses_invalidos|fecha_invalida|cobro_vencido|reemplazo_invalido|fechas_invalidas|planes_sin_clasificar|baseline_ya_hecho)$/.test(msg);
     if (!known) console.error("revenue-sync", route, e);
     return reply({ error: known ? msg : "error", detail: known ? undefined : msg }, /^(planes_sin_clasificar|baseline_ya_hecho)$/.test(msg) ? 409 : known ? 400 : 500);
   }
@@ -629,11 +678,13 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 }
 
 // ── Implementaciones reales (solo corren dentro de Supabase; en los tests no existe Deno) ───────────────
+// Versión de la API con la que se leen los cobros: todavía trae `invoice` en cada cobro (las nuevas lo sacaron) y `subscription` en cada factura.
+const CHARGES_API_VERSION = "2024-06-20";
 export function makeStripeApi(apiKey: string, fetchFn: typeof fetch = fetch): StripeApi {
-  const get = async (path: string, params: Record<string, string | string[]> = {}) => {
+  const get = async (path: string, params: Record<string, string | string[]> = {}, version?: string) => {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) (Array.isArray(v) ? v : [v]).forEach((x) => q.append(Array.isArray(v) ? `${k}[]` : k, x));
-    const res = await fetchFn(`https://api.stripe.com/v1/${path}?${q}`, { headers: { Authorization: `Bearer ${apiKey}` } });
+    const res = await fetchFn(`https://api.stripe.com/v1/${path}?${q}`, { headers: { Authorization: `Bearer ${apiKey}`, ...(version ? { "Stripe-Version": version } : {}) } });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Stripe ${res.status} en ${path}`);
     return res.json();
@@ -658,6 +709,15 @@ export function makeStripeApi(apiKey: string, fetchFn: typeof fetch = fetch): St
       for (;;) {
         const page = await get("invoices", { status: "paid", limit: "100", "created[gte]": String(sinceUnix), ...(after ? { starting_after: after } : {}) });
         for (const i of page.data) yield i;
+        if (!page.has_more || !page.data.length) return;
+        after = page.data[page.data.length - 1].id;
+      }
+    },
+    async *listCharges(fromUnix, toUnix) {
+      let after: string | undefined;
+      for (;;) {
+        const page = await get("charges", { limit: "100", "created[gte]": String(fromUnix), "created[lt]": String(toUnix), expand: ["data.customer", "data.invoice"], ...(after ? { starting_after: after } : {}) }, CHARGES_API_VERSION);
+        for (const c of page.data) yield c;
         if (!page.has_more || !page.data.length) return;
         after = page.data[page.data.length - 1].id;
       }
