@@ -6,6 +6,7 @@ import * as A from "./crmActions.js";
 import { diffState, isEmptyDiff, loadAll, persist } from "./crmStore.js";
 import { CrmStyles } from "./crmUi.jsx";
 import { HoyView, PipelineView, TasksView, ClientsView, ForecastView, ConfigView } from "./CrmViews.jsx";
+import { MetricsView } from "./CrmMetrics.jsx";
 import { DealDialog, TaskDialog, NextDialog, BajaDialog, WeeklyDialog, PasteDialog, PresentOverlay } from "./CrmDialogs.jsx";
 import CrmAssistant from "./CrmAssistant.jsx";
 import { AI_ENABLED } from "./crmAi.js";
@@ -16,7 +17,7 @@ import { sellerOfUser, effectiveSeller } from "./crmMe.js";
 
 // v2: antes la vista guardaba "todos los vendedores" como si lo hubiera elegido la persona; con la clave nueva se ignora lo viejo y se abre filtrado por el vendedor logueado.
 const VIEW_KEY = "crm-view-v2";
-const loadView = () => { try { return { tab: "hoy", q: "", seller: null, tag: "", country: "", flag: "", tkind: "", tseller: null, tdone: false, ...(JSON.parse(sessionStorage.getItem(VIEW_KEY) || "null") || {}) }; } catch { return { tab: "hoy", q: "", seller: null, tag: "", country: "", flag: "", tkind: "", tseller: null, tdone: false }; } };
+const loadView = () => { try { return { tab: "hoy", q: "", seller: null, tag: "", country: "", flag: "", tkind: "", tseller: null, tdone: false, origin: "", period: "", pfrom: "", pto: "", mperiod: "mes", mfrom: "", mto: "", mseller: null, morigin: "", ...(JSON.parse(sessionStorage.getItem(VIEW_KEY) || "null") || {}) }; } catch { return { tab: "hoy", q: "", seller: null, tag: "", country: "", flag: "", tkind: "", tseller: null, tdone: false, origin: "", period: "", pfrom: "", pto: "", mperiod: "mes", mfrom: "", mto: "", mseller: null, morigin: "" }; } };
 
 // Estado del CRM + guardado de lo que cambia (con control de versión)
 function useCrmData(sb, onToast, me) {
@@ -91,7 +92,7 @@ export default function CrmApp({ sb, me = null, restricted = false, openId = nul
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(t); }, []);
   const crm = useMemo(() => (S && S.config ? createCrm(S, { now, me }) : null), [S, now, me]);
   const mySeller = useMemo(() => sellerOfUser(me, S && S.config ? S.config.sellers : []), [me, S]);
-  const viewEff = useMemo(() => ({ ...view, seller: effectiveSeller(view.seller, mySeller), tseller: effectiveSeller(view.tseller, mySeller) }), [view, mySeller]);
+  const viewEff = useMemo(() => ({ ...view, seller: effectiveSeller(view.seller, mySeller), tseller: effectiveSeller(view.tseller, mySeller), mseller: effectiveSeller(view.mseller, mySeller) }), [view, mySeller]);
   const [stack, setStack] = useState([]); // diálogos abiertos (uno encima del otro)
   const [aiOpen, setAiOpen] = useState(() => { try { return sessionStorage.getItem("crm-ai-open") === "1"; } catch { return false; } });
   const [nudge, setNudge] = useState(null);
@@ -142,7 +143,7 @@ export default function CrmApp({ sb, me = null, restricted = false, openId = nul
   if (status === "empty") return <div style={{ padding: "4rem 1rem", textAlign: "center", color: "#888", fontSize: 14 }}>Todavía no hay datos cargados en el CRM. Hay que importarlos (scripts/crm-import.py).</div>;
 
   const dc = crm.dueCounts(viewEff.tseller), n = dc.v + dc.h;
-  const tabs = [["hoy", "Hoy"], ["pipeline", "Pipeline"], ["tareas", "Tareas"], ["clientes", "Clientes"], ...(restricted ? [] : [["forecast", "Forecast"], ["config", "Configuración"]])];
+  const tabs = [["hoy", "Hoy"], ["pipeline", "Pipeline"], ["tareas", "Tareas"], ["clientes", "Clientes"], ["metricas", "Métricas"], ...(restricted ? [] : [["forecast", "Forecast"], ["config", "Configuración"]])];
   const tab = restricted && (view.tab === "forecast" || view.tab === "config") ? "hoy" : view.tab; // una pestaña guardada de antes, que el vendedor ya no tiene
   const chip = saveState === "saving" ? ["busy", "Guardando…"] : saveState === "error" ? ["err", "No se pudo guardar"] : ["ok", "Guardado"];
   const common = { crm, commit, open, toast, sb, restricted, me };
@@ -163,6 +164,7 @@ export default function CrmApp({ sb, me = null, restricted = false, openId = nul
       {tab === "pipeline" && <PipelineView {...common} view={viewEff} setView={setView} setTab={setTab} />}
       {tab === "tareas" && <TasksView {...common} view={viewEff} setView={setView} />}
       {tab === "clientes" && <ClientsView {...common} />}
+      {tab === "metricas" && <MetricsView {...common} view={viewEff} setView={setView} />}
       {tab === "forecast" && <ForecastView {...common} setTab={setTab} />}
       {tab === "config" && <ConfigView {...common} />}
 

@@ -75,6 +75,8 @@ export const CRM_CSS = `
 .crm-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
 .crm-kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .crm-kpi p{font-size:12px;color:var(--muted);margin:0 0 6px;font-weight:500}.crm-kpi strong{font-size:22px;font-weight:700;color:var(--ink)}.crm-kpi span{display:block;font-size:11.5px;color:#999;margin-top:4px}
+.crm-kpi-btn{text-align:left;font:inherit;cursor:pointer;width:100%}.crm-kpi-btn:hover{border-color:#C9C9D2}.crm-kpi-btn[aria-pressed=true]{border-color:var(--navy);box-shadow:0 0 0 1px var(--navy)}.crm-kpi-btn span+span{margin-top:2px;font-weight:600}
+.crm-mrange{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.crm-mrange label{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}
 .crm-pos{color:var(--green)!important}.crm-neg{color:var(--red)!important}
 .crm-panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px}
 .crm-panel h2{font-size:15px;font-weight:700;margin:0 0 6px;color:var(--ink)}

@@ -5,6 +5,7 @@ import { callAi, AI_ENABLED } from "./crmAi.js";
 import { askConfirm } from "../confirmStore.js";
 import { WA_ICON, md } from "./crmUi.jsx";
 import { sellerRows, sellerCandidates } from "./crmSellers.js";
+import { PERIODS, SIN_FUENTE, enteredStageAt, inRange, matchOrigin, originOptions, periodRange, rangeDates } from "./crmMetrics.js";
 
 const Table = ({ head, rows, total }) => (
   <div className="crm-tbl-wrap"><table className="crm-tbl"><thead><tr>{head.map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
@@ -132,11 +133,15 @@ export function PipelineView({ crm, view, setView, commit, open, toast, setTab }
   const dragId = useRef(null);
   const [overCol, setOverCol] = useState(null);
   const q = view.q.trim().toLowerCase();
+  // Período: se muestran los deals que entraron a la etapa en la que están hoy dentro de esas fechas (la fecha la guarda el CRM solo al mover la tarjeta)
+  const prange = view.period ? periodRange(view.period, crm.today, { from: view.pfrom || "", to: view.pto || "" }) : null;
   const list = S.deals.filter((d) => {
     if (q && (d.empresa + " " + d.contacto + " " + (d.notas || "") + " " + (d.partner || "")).toLowerCase().indexOf(q) < 0) return false;
     if (view.seller && d.vendedor !== view.seller) return false;
     if (view.country && d.pais !== view.country) return false;
     if (view.tag && (d.tags || []).indexOf(view.tag) < 0) return false;
+    if (!matchOrigin(d, view.origin || "")) return false;
+    if (prange && !inRange(enteredStageAt(d), prange)) return false;
     if (view.flag === "vencidas" && !crm.overdue(d)) return false;
     if (view.flag === "sinaccion" && (d.proxima || !crm.isOpen(d))) return false;
     if (view.flag === "frenados" && crm.rotLevel(d) !== "red") return false;
@@ -167,12 +172,16 @@ export function PipelineView({ crm, view, setView, commit, open, toast, setTab }
         <select className="spicy-select" aria-label="Vendedor" value={view.seller} onChange={(e) => setView({ seller: e.target.value })}><option value="">Todos los vendedores</option>{crm.sellersOrdered().map((x) => <option key={x}>{x}</option>)}</select>
         <select className="spicy-select" aria-label="País" value={view.country} onChange={(e) => setView({ country: e.target.value })}><option value="">Todos los países</option>{c.countries.map((x) => <option key={x}>{x}</option>)}</select>
         <select className="spicy-select" aria-label="Etiqueta" value={view.tag} onChange={(e) => setView({ tag: e.target.value })}><option value="">Todas las etiquetas</option>{groups.map((g) => <optgroup key={g} label={g}>{c.tags.filter((t) => t.group === g).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>)}</select>
+        <select className="spicy-select" aria-label="Fuente del lead" value={view.origin || ""} onChange={(e) => setView({ origin: e.target.value })}><option value="">Todas las fuentes</option>{originOptions(c, S.deals).map((x) => <option key={x}>{x}</option>)}<option value={SIN_FUENTE}>Sin fuente cargada</option></select>
+        <select className="spicy-select" aria-label="Entraron a su etapa en" value={view.period || ""} onChange={(e) => setView({ period: e.target.value })}><option value="">Cualquier fecha de entrada</option>{PERIODS.map((p) => <option key={p[0]} value={p[0]}>{p[0] === "rango" ? p[1] : "Entraron " + p[1].toLowerCase()}</option>)}</select>
+        {view.period === "rango" && <><input className="spicy-input" type="date" aria-label="Desde" value={view.pfrom || ""} max={view.pto || undefined} onChange={(e) => setView({ pfrom: e.target.value })} style={{ width: "auto" }} /><input className="spicy-input" type="date" aria-label="Hasta" value={view.pto || ""} min={view.pfrom || undefined} onChange={(e) => setView({ pto: e.target.value })} style={{ width: "auto" }} /></>}
         {AI_ENABLED && <button className="crm-btn" onClick={open.paste}>✦ Pegar conversación</button>}<button className="crm-btn primary" onClick={() => open.deal(null)}>Nuevo deal</button>
       </section>
       <div className="crm-flags" role="group" aria-label="Atajos">{flag("vencidas", "Acciones vencidas", nV, "late")}{flag("sinaccion", "Sin próxima acción", nS)}{flag("frenados", "Deals frenados", nF, "rot")}</div>
+      {view.period && <p className="crm-note" style={{ margin: "0 0 10px" }}>{prange ? "Se muestran los deals que entraron a su etapa actual del " + rangeDates(prange) + "." : "Elegí las dos fechas (desde y hasta) para filtrar."}{" "}<button className="crm-lnk" onClick={() => setView({ period: "", pfrom: "", pto: "" })}>Quitar el filtro de fechas</button></p>}
       <div className="crm-board">
         {c.stages.map((s) => {
-          const ds = list.filter((d) => d.stage === s.id && (s.kind !== "won" || (!!d.cerradoEn && daysBetween(d.cerradoEn, crm.today) <= 30))).sort(sort);
+          const ds = list.filter((d) => d.stage === s.id && (s.kind !== "won" || !!prange || (!!d.cerradoEn && daysBetween(d.cerradoEn, crm.today) <= 30))).sort(sort);
           const tot = sum(ds, (d) => +d.mrr || 0), w = sum(ds, crm.weighted);
           return (
             <section key={s.id} className={"crm-col" + (overCol === s.id ? " over" : "")} style={{ "--stage": s.color || "#6B7A90" }} aria-label={s.name}
