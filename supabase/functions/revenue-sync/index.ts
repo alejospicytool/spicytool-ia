@@ -1,4 +1,4 @@
-// Métricas de revenue (reemplazo de ChartMogul). Una sola Edge Function con 5 rutas:
+// Métricas de revenue (reemplazo de ChartMogul). Una sola Edge Function con 6 rutas:
 //
 //   POST …/revenue-sync/stripe     Webhook de Stripe (verifica la firma, ignora duplicados, relee la suscripción o la factura).
 //                                  Suscripciones: customer.subscription.created/updated/deleted.
@@ -11,6 +11,8 @@
 //   POST …/revenue-sync/pull       Trae las suscripciones de Stripe a la base SIN calcular MRR (primer paso de la puesta en marcha).
 //   POST …/revenue-sync/recompute  Recalcula el MRR de todos con lo que ya hay en la base (sin llamar a Stripe).
 //                                  Se usa después de clasificar planes o cargar tipos de cambio. Solo admin o cron.
+//   POST …/revenue-sync/oneoff     Pagos sueltos: facturas de Stripe pagadas SIN suscripción (ej. un primer mes cobrado con factura manual). Solo lee; no guarda nada.
+//                                  Devuelve { invoices: [...] } de los últimos `days` días (90 por defecto). Solo admin.
 //   POST …/revenue-sync/manual     Alta / edición de suscripciones de clientes que pagan por fuera de Stripe, y cobros por período
 //                                  (ej. un año pagado aparte: months + paidAt, para cualquier cliente, también los de Stripe; vencen solos). Solo admin.
 //
@@ -257,6 +259,7 @@ export interface StripeApi {
   getProduct(id: string): Promise<any>;
   getInvoice(id: string): Promise<any | null>; // con el payment_intent expandido para leer el motivo del rechazo
   listOpenInvoices(): AsyncIterable<any>;
+  listPaidInvoices?(sinceUnix: number): AsyncIterable<any>; // facturas pagadas creadas desde esa fecha (para los pagos sueltos)
   getCustomer?(id: string): Promise<any | null>; // opcional: para ponerle nombre y mail a un cliente que solo conocemos por un cobro rechazado
 }
 
@@ -382,6 +385,34 @@ export async function pullFromStripe(ctx: Ctx) {
   const gone = (await ctx.store.openFailureIds()).filter((id) => !openSeen.has(id));
   for (let i = 0; i < gone.length; i += 8) await Promise.all(gone.slice(i, i + 8).map((id) => resolveInvoiceFailure(ctx, { id })));
   return { subscriptions: seen.size, staleCount, unclassified: await ctx.store.countUnclassified(), openFailures: openSeen.size };
+}
+
+// Pagos sueltos: facturas pagadas que NO pertenecen a una suscripción (factura manual, link de pago). Métricas vive de las suscripciones, así que
+// estos cobros no aparecen solos: se listan para que alguien los cargue como cobro por período. Solo lee de Stripe.
+export type OneOffPayment = {
+  invoiceId: string; number: string | null; customerId: string | null; customerKey: string | null; name: string | null; email: string | null;
+  amount: number; currency: string; paidAt: string; description: string | null; url: string | null;
+};
+export async function listOneOffPayments(ctx: Ctx, days = 90): Promise<OneOffPayment[]> {
+  const d = Math.min(365, Math.max(7, Math.floor(Number(days)) || 90));
+  const since = Math.floor(ctx.now().getTime() / 1000) - d * 86400;
+  const out: OneOffPayment[] = [];
+  if (!ctx.stripe.listPaidInvoices) return out;
+  for await (const inv of ctx.stripe.listPaidInvoices(since)) {
+    if (invoiceSubscriptionId(inv)) continue; // el cobro de una suscripción ya lo trae el webhook
+    const amount = Number(inv.amount_paid) || 0;
+    if (!(amount > 0)) continue;
+    const paidTs = inv.status_transitions?.paid_at || inv.created;
+    const customerId = typeof inv.customer === "string" ? inv.customer : inv.customer?.id || null;
+    const line = inv.lines?.data?.[0];
+    out.push({
+      invoiceId: inv.id, number: inv.number || null, customerId, customerKey: customerId ? `stripe:${customerId}` : null,
+      name: inv.customer_name || null, email: inv.customer_email || null,
+      amount: amount / 100, currency: String(inv.currency || "usd").toLowerCase(),
+      paidAt: todayBA(new Date(paidTs * 1000)), description: (line?.description || inv.description || null), url: inv.hosted_invoice_url || null,
+    });
+  }
+  return out.sort((a, b) => b.paidAt.localeCompare(a.paidAt));
 }
 
 // Chequeo nocturno (baseline = false) y carga inicial (baseline = true).
@@ -580,6 +611,10 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       await ctx.store.logRun({ kind: "recompute", fixes: r.fixes.length, stale: 0, unclassified: r.unclassified, errors: r.errors });
       return reply(r);
     }
+    if (route === "oneoff") {
+      if (!adminOk) return reply({ error: "forbidden" }, 403);
+      return reply({ invoices: await listOneOffPayments(ctx, body.days) });
+    }
     if (route === "manual") {
       if (!adminOk) return reply({ error: "forbidden" }, 403); // la carga manual necesita saber QUIÉN la hizo
       return reply(await saveManualSubscription(ctx, body, userIdOf(req)));
@@ -618,6 +653,15 @@ export function makeStripeApi(apiKey: string, fetchFn: typeof fetch = fetch): St
     getProduct: (id) => get(`products/${id}`),
     getInvoice: (id) => get(`invoices/${id}`, { expand: ["payment_intent"] }),
     getCustomer: (id) => get(`customers/${id}`),
+    async *listPaidInvoices(sinceUnix) {
+      let after: string | undefined;
+      for (;;) {
+        const page = await get("invoices", { status: "paid", limit: "100", "created[gte]": String(sinceUnix), ...(after ? { starting_after: after } : {}) });
+        for (const i of page.data) yield i;
+        if (!page.has_more || !page.data.length) return;
+        after = page.data[page.data.length - 1].id;
+      }
+    },
     async *listOpenInvoices() {
       let after: string | undefined;
       for (;;) {

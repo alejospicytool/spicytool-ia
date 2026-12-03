@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { subscriptionMrr, normalizeStripeSub, periodEndOf, verifyStripeSignature, handle, monthsOf, saveManualSubscription, reconcile, mergeFailure, mergeChargeFailure, invoiceSubscriptionId, addMonthsISO, todayBA } from "./index.ts";
+import { subscriptionMrr, normalizeStripeSub, periodEndOf, verifyStripeSignature, handle, monthsOf, saveManualSubscription, reconcile, listOneOffPayments, mergeFailure, mergeChargeFailure, invoiceSubscriptionId, addMonthsISO, todayBA } from "./index.ts";
 
 // ── Base y Stripe en memoria ───────────────────────────────────────────────────────────────────────────
 function fakeStore(over = {}) {
@@ -726,5 +726,47 @@ describe("próximo cobro (periodEndOf / normalizeStripeSub)", () => {
     const res = await handle(await eventReq(evt("e2", "customer.subscription.updated", "sub_1")), deps(store, fakeStripe([renovada])));
     expect(res.status).toBe(200);
     expect(store.st.subs.get("stripe:sub_1").currentPeriodEnd).toBe("2026-12-31T00:00:00.000Z");
+  });
+});
+
+describe("pagos sueltos (facturas pagadas sin suscripción)", () => {
+  const paid = (over = {}) => ({ id: "in_1", number: "ABC-001", customer: "cus_angelo", customer_name: "Angelo Miraglia", customer_email: "angelo@x.com", amount_paid: 18000, currency: "USD", status_transitions: { paid_at: Date.UTC(2026, 10, 28, 15, 0, 0) / 1000 }, lines: { data: [{ description: "spicy-miraglia" }] }, hosted_invoice_url: "https://inv/1", subscription: null, ...over });
+  const stripeWith = (list) => fakeStripe([], { async *listPaidInvoices() { for (const i of list) yield i; } });
+  const dep = (stripe, over = {}) => deps(fakeStore(), stripe, { isAdmin: async () => true, ...over });
+
+  it("lista las facturas pagadas sin suscripción con cliente, monto y fecha de pago en hora argentina", async () => {
+    const res = await handle(adminReq("oneoff", {}), dep(stripeWith([paid()])));
+    const { invoices } = await res.json();
+    expect(invoices).toEqual([{ invoiceId: "in_1", number: "ABC-001", customerId: "cus_angelo", customerKey: "stripe:cus_angelo", name: "Angelo Miraglia", email: "angelo@x.com", amount: 180, currency: "usd", paidAt: "2026-11-28", description: "spicy-miraglia", url: "https://inv/1" }]);
+  });
+  it("deja afuera las de suscripción (API clásica y nueva), las de monto 0 y ordena la más reciente primero", async () => {
+    const list = [
+      paid({ id: "in_sub", subscription: "sub_1" }),
+      paid({ id: "in_sub2", subscription: null, parent: { subscription_details: { subscription: "sub_2" } } }),
+      paid({ id: "in_cero", amount_paid: 0 }),
+      paid({ id: "in_vieja", status_transitions: { paid_at: Date.UTC(2026, 9, 1, 15) / 1000 } }),
+      paid({ id: "in_nueva", status_transitions: { paid_at: Date.UTC(2026, 10, 20, 15) / 1000 } }),
+    ];
+    const { invoices } = await (await handle(adminReq("oneoff", {}), dep(stripeWith(list)))).json();
+    expect(invoices.map((i) => i.invoiceId)).toEqual(["in_nueva", "in_vieja"]);
+  });
+  it("usa la fecha de creación si la factura no trae la de pago, y acepta el cliente como objeto", async () => {
+    const [p] = await listOneOffPayments({ stripe: stripeWith([paid({ status_transitions: {}, created: Date.UTC(2026, 10, 3, 15) / 1000, customer: { id: "cus_z" } })]), now: () => new Date("2026-12-03T12:00:00Z") });
+    expect(p.paidAt).toBe("2026-11-03");
+    expect(p.customerKey).toBe("stripe:cus_z");
+  });
+  it("pide a Stripe solo los últimos días pedidos (90 por defecto, entre 7 y 365)", async () => {
+    const seen = [];
+    const stripe = fakeStripe([], { async *listPaidInvoices(since) { seen.push(since); } });
+    const now = () => new Date("2026-12-03T00:00:00Z"), base = Math.floor(now().getTime() / 1000);
+    await listOneOffPayments({ stripe, now });
+    await listOneOffPayments({ stripe, now }, 1);
+    await listOneOffPayments({ stripe, now }, 9999);
+    expect(seen).toEqual([base - 90 * 86400, base - 7 * 86400, base - 365 * 86400]);
+  });
+  it("solo un admin logueado puede pedirla: sin sesión o con el secret del cron → 403", async () => {
+    const stripe = stripeWith([paid()]);
+    expect((await handle(adminReq("oneoff", {}), deps(fakeStore(), stripe))).status).toBe(403);
+    expect((await handle(cronReq("oneoff", {}), deps(fakeStore(), stripe))).status).toBe(403);
   });
 });

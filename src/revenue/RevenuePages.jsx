@@ -9,6 +9,7 @@ import { periodKpis, customerMonthly, segmentSummary, matchSegment, projectionMo
 import { Kpi, PageHeader, Notice, Alerts, Modal, MonthBars, money, signed, pct, monthLabel, monthShort, fmtDate, fmtDateTime, initials } from "./revenueUi.jsx";
 import { callFn } from "./revenueApi.js";
 import { previewCobro, liveCobros, isCobro, cobroText, coverageEnd, monthsOfCobro, addMonthsISO, fmtDia, COBRO_ATAJOS, COBRO_MESES_MAX } from "./cobroManual.js";
+import PagosSueltosCard from "./PagosSueltosCard.jsx";
 import { baDateISO } from "../timeTracking.js";
 import { bajasProgramadas } from "./avisosMetricas.js";
 import { askConfirm } from "../confirmStore.js";
@@ -330,9 +331,11 @@ export function UpcomingPage({ d, now, sb, canSpicy = false, onOpenFicha = null 
 }
 
 // ── Clientes ─────────────────────────────────────────────────────────────────────────────────────────
-const EMPTY = { customerKey: "", customerName: "", email: "", planPriceId: "", newPlanName: "", amount: "", currency: "usd", interval: "month", status: "active", subscriptionId: "", segment: "" };
+const EMPTY = { customerKey: "", customerName: "", email: "", planPriceId: "", newPlanName: "", amount: "", currency: "usd", interval: "month", status: "active", subscriptionId: "", segment: "", paidAt: "", months: "1" };
+// Formulario de cliente nuevo abierto desde otra pantalla (Conciliación o Pagos fuera de suscripción) con datos ya completados.
+const formFromPrefill = (p) => ({ ...EMPTY, customerKey: p.customerKey || "", customerName: p.customerName || "", email: p.email || "", ...(p.mode === "period" ? { interval: "period", amount: p.amount || "", currency: p.currency || "usd", paidAt: p.paidAt || "", months: p.months || "1" } : {}) });
 export function CustomersPage({ d, rows, seg, now, sb, reload, ro, roSeg = ro, canSpicy = false, onOpenFicha = null, prefill = null, onPrefillUsed = null, go = null }) {
-  const [q, setQ] = useState(""), [onlyActive, setOnlyActive] = useState(true), [form, setForm] = useState(() => (prefill && !ro ? { ...EMPTY, customerName: prefill.customerName || "", email: prefill.email || "" } : null)), [busy, setBusy] = useState(false), [notice, setNotice] = useState(null), [cobro, setCobro] = useState(null);
+  const [q, setQ] = useState(""), [onlyActive, setOnlyActive] = useState(true), [form, setForm] = useState(() => (prefill && !ro ? formFromPrefill(prefill) : null)), [busy, setBusy] = useState(false), [notice, setNotice] = useState(null), [cobro, setCobro] = useState(null);
   // Si vino de Conciliación con datos, el formulario ya se abrió con ellos: se avisa para que no se repita.
   useEffect(() => { if (prefill && onPrefillUsed) onPrefillUsed(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const customers = useMemo(() => d.customers.filter((c) => matchSegment(c, seg) && (!onlyActive || Number(c.mrr) > 0) && (!q || ((c.name || "") + " " + (c.email || "") + " " + c.key).toLowerCase().includes(q.toLowerCase()))).sort((a, b) => Number(b.mrr) - Number(a.mrr) || String(a.name).localeCompare(String(b.name))), [d.customers, seg, onlyActive, q]);
@@ -402,15 +405,22 @@ export function CustomersPage({ d, rows, seg, now, sb, reload, ro, roSeg = ro, c
     setNotice(null);
     setForm({ customerKey: c.key, customerName: c.name || "", email: c.email || "", planPriceId: it.priceId || "", newPlanName: "", amount: s ? String((it.unitAmount || 0) / 100) : "", currency: s ? s.currency : "usd", interval: it.interval || "month", status: s ? s.status : "active", subscriptionId: s ? s.id : "", segment: c.segment || "" });
   }
+  const formPeriod = !!form && form.interval === "period" && !form.subscriptionId;
   async function save(override) {
     const f = override || form;
+    const period = f.interval === "period" && !f.subscriptionId;
+    const pv = period ? previewCobro(f, now) : null;
+    if (period && !pv.ok) { setNotice({ ok: false, text: pv.error }); return; }
+    if (period && !f.planPriceId && !String(f.newPlanName).trim()) { setNotice({ ok: false, text: "Elegí el plan del cobro." }); return; }
     setBusy(true); setNotice(null);
     try {
       const body = { customerKey: f.customerKey || undefined, customerName: f.customerName, email: f.email || undefined, amount: Number(f.amount), currency: f.currency, interval: f.interval, status: f.status, subscriptionId: f.subscriptionId || undefined };
+      // Pagó por adelantado: se guarda como cobro por período (fecha de pago + meses que cubre) y vence solo
+      if (period) { body.amount = pv.amount; body.months = pv.months; body.paidAt = pv.paidAt; body.interval = undefined; body.status = "active"; }
       if (f.planPriceId) body.planPriceId = f.planPriceId; else if (String(f.newPlanName).trim()) body.newPlan = { name: String(f.newPlanName).trim(), category: "saas", countsInMrr: true };
       const r = await callFn(sb, "manual", body);
       if (d.v2 && f.segment !== undefined && r && r.customerKey) await sb.from("rev_customers").update({ segment: f.segment || null }).eq("key", r.customerKey);
-      setNotice({ ok: true, text: f.subscriptionId ? "Cliente actualizado." : "Cliente creado." });
+      setNotice({ ok: true, text: period ? `Cobro cargado: ${f.customerName || "el cliente"} suma ${money(pv.mrr)}/mes hasta el ${fmtDia(pv.end)}.` : f.subscriptionId ? "Cliente actualizado." : "Cliente creado." });
       setForm(null); await reload();
     } catch (err) { setNotice({ ok: false, text: err.message }); }
     setBusy(false);
@@ -477,6 +487,7 @@ export function CustomersPage({ d, rows, seg, now, sb, reload, ro, roSeg = ro, c
           );
         })}
       </div>
+      <PagosSueltosCard sb={sb} d={d} ro={ro} onCargar={(p) => { setNotice(null); setForm(formFromPrefill(p)); }} />
       {soloAdmin.length > 0 && (
         <div className="card">
           <div className="card-title">Solo en Admin <span className="card-sub">{soloAdmin.length} {soloAdmin.length === 1 ? "cuenta" : "cuentas"} con plan pago que no {soloAdmin.length === 1 ? "está" : "están"} en esta lista</span></div>
@@ -539,12 +550,18 @@ export function CustomersPage({ d, rows, seg, now, sb, reload, ro, roSeg = ro, c
               <select id="f-plan" className="inp" value={form.planPriceId} onChange={set("planPriceId")}><option value="">Crear un plan nuevo…</option>{counted.map((p) => <option key={p.price_id} value={p.price_id}>{p.name || p.price_id}</option>)}</select></div>
             {!form.planPriceId && <div className="field"><label className="field-label" htmlFor="f-newplan">Nombre del plan nuevo</label><input id="f-newplan" className="inp" value={form.newPlanName} onChange={set("newPlanName")} placeholder="Ej: Plan Pro (directo)" /></div>}
             {d.v2 && <div className="field"><label className="field-label" htmlFor="f-seg">Segmento</label><select id="f-seg" className="inp" value={form.segment} onChange={set("segment")}><option value="">Sin segmento</option><option value="inmobiliaria">🏠 Inmobiliaria</option><option value="otro">◎ Otro</option></select></div>}
-            <div className="field"><label className="field-label" htmlFor="f-amount">Monto</label><input id="f-amount" className="inp" inputMode="decimal" value={form.amount} onChange={set("amount")} placeholder="250" /></div>
+            <div className="field"><label className="field-label" htmlFor="f-amount">{formPeriod ? "Monto pagado (total)" : "Monto"}</label><input id="f-amount" className="inp" inputMode="decimal" value={form.amount} onChange={set("amount")} placeholder="250" /></div>
             <div className="field"><label className="field-label" htmlFor="f-cur">Moneda</label><input id="f-cur" className="inp" maxLength={3} value={form.currency} onChange={set("currency")} /></div>
-            <div className="field"><label className="field-label" htmlFor="f-int">Cobro</label><select id="f-int" className="inp" value={form.interval} onChange={set("interval")}><option value="month">Mensual</option><option value="year">Anual</option></select></div>
-            <div className="field"><label className="field-label" htmlFor="f-st">Estado</label><select id="f-st" className="inp" value={form.status} onChange={set("status")}><option value="active">Activo</option><option value="canceled">Dado de baja</option></select></div>
+            <div className="field"><label className="field-label" htmlFor="f-int">Cobro</label><select id="f-int" className="inp" value={form.interval} onChange={set("interval")}><option value="month">Mensual</option><option value="year">Anual</option>{!form.subscriptionId && <option value="period">Pagó por adelantado (vence solo)</option>}</select></div>
+            {formPeriod && <div className="field"><label className="field-label" htmlFor="f-paid">Fecha de pago</label><input id="f-paid" className="inp" type="date" max={baDateISO(now)} value={form.paidAt || baDateISO(now)} onChange={set("paidAt")} /></div>}
+            {formPeriod && <div className="field"><label className="field-label" htmlFor="f-months">Meses que cubre (1 a {COBRO_MESES_MAX})</label><input id="f-months" className="inp" inputMode="numeric" value={form.months} onChange={set("months")} />
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>{COBRO_ATAJOS.map(([m, l]) => <button key={m} type="button" className={"pill" + (String(form.months) === String(m) ? " on" : "")} onClick={() => setForm({ ...form, months: String(m) })}>{l}</button>)}</div></div>}
+            {!formPeriod && <div className="field"><label className="field-label" htmlFor="f-st">Estado</label><select id="f-st" className="inp" value={form.status} onChange={set("status")}><option value="active">Activo</option><option value="canceled">Dado de baja</option></select></div>}
           </div>
-          <div style={{ fontSize: 11, color: "#888" }}>El MRR se registra desde hoy: cada cambio queda como alta, expansión, contracción o baja del mes y se audita.</div>
+          {formPeriod ? (() => { const pv = previewCobro({ ...form, paidAt: form.paidAt || baDateISO(now) }, now); return (
+            <div role="status" style={{ fontSize: 13, borderRadius: 10, padding: "9px 12px", margin: "4px 0 8px", background: pv.ok ? "var(--green-bg, #EDFAF3)" : "#F4F4F5", color: pv.ok ? "var(--green, #166534)" : "var(--muted)" }}>
+              {pv.ok ? <>Va a sumar <b>{money(pv.mrr)}/mes</b> de MRR desde el {fmtDia(pv.paidAt)} hasta el <b>{fmtDia(pv.end)}</b> (después baja solo, salvo que cargues la renovación).</> : pv.error}
+            </div>); })() : <div style={{ fontSize: 11, color: "#888" }}>El MRR se registra desde hoy: cada cambio queda como alta, expansión, contracción o baja del mes y se audita.</div>}
         </Modal>
       )}
     </div>
