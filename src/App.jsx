@@ -32,6 +32,10 @@ import HoyCard from "./inicio/HoyCard.jsx";
 import InicioHeader from "./inicio/InicioHeader.jsx";
 import MisPendientes from "./inicio/MisPendientes.jsx";
 import OrganigramaView from "./organigrama/OrganigramaView.jsx";
+import {
+  NOTE_KINDS, NOTE_VISIBILITY, MEETING_BLOCKS, kindInfo, visibilityInfo, taggableUsers, emptyNoteForm, formFromNote, formText,
+  buildNotePayload, sortNotes, filterNotes, fmtDay, hasBlocks,
+} from "./notes/notesLogic.js";
 import CobrosCard from "./inicio/CobrosCard.jsx";
 import { useCobrosRechazados } from "./inicio/useCobrosRechazados.js";
 import MetricasAvisosCard from "./inicio/MetricasAvisosCard.jsx";
@@ -2545,7 +2549,7 @@ function AssigneesPicker({ entityType, entityId, assignees, allUsers, onChange }
 // Misma UI que AssigneesPicker pero sobre estado local de un formulario (para
 // poder elegir responsables al crear un ticket/tarea, antes de que exista la fila
 // en la base con la que AssigneesPicker necesita trabajar).
-function AssigneesPickerLocal({ selectedIds, allUsers, onChange }) {
+function AssigneesPickerLocal({ selectedIds, allUsers, onChange, emptyLabel="Sin asignar" }) {
   const available = allUsers.filter(u=>!selectedIds.includes(u.user_id));
   return (
     <div style={{ display:"flex",flexWrap:"wrap",gap:8,alignItems:"center" }}>
@@ -2561,7 +2565,7 @@ function AssigneesPickerLocal({ selectedIds, allUsers, onChange }) {
           </div>
         );
       })}
-      {selectedIds.length===0 && <span style={{ fontSize:12,color:"#aaa" }}>Sin asignar</span>}
+      {selectedIds.length===0 && <span style={{ fontSize:12,color:"#aaa" }}>{emptyLabel}</span>}
       {available.length>0 && (
         <select value="" onChange={e=>onChange([...selectedIds, e.target.value])} className="spicy-select" style={{ fontSize:12,padding:"3px 6px" }}>
           <option value="" disabled>+ agregar</option>
@@ -4209,78 +4213,63 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
 }
 
 // ── Notas ─────────────────────────────────────────────────────────────────
-function NotesView({ notes, currentUserId, currentUserEmail, isAdmin, onRefresh, openId, onOpenHandled }) {
-  const [search, setSearch] = useState("");
-  const [showNew, setShowNew] = useState(false);
-  const [newForm, setNewForm] = useState({ title:"", content:"" });
-  const [newWarned, setNewWarned] = useState(false);
+// Una nota es libre o de reunión (fecha, participantes y bloques). Se puede etiquetar gente y elegir quién la ve:
+// solo yo y los admins / las personas etiquetadas / todo el equipo (lo hace cumplir la base, ver supabase_notas_reuniones.sql).
+function NotesView({ notes, allUsers, currentUserId, currentUserEmail, isAdmin, onRefresh, openId, onOpenHandled }) {
+  const [filters, setFilters] = useState({ q:"", kind:"", personId:"", from:"", to:"" });
+  const setFilter = (k, v) => setFilters(f => ({ ...f, [k]:v }));
+  const [form, setForm] = useState(null);       // formulario abierto (nueva o edición)
+  const [editingId, setEditingId] = useState(null);
+  const [warned, setWarned] = useState(false);
   const [saving, setSaving] = useState(false);
-
+  const [formError, setFormError] = useState("");
   const [detail, setDetail] = useState(null);
-  const [editing, setEditing] = useState(false);
-  const [editForm, setEditForm] = useState({ title:"", content:"" });
-  const [editWarned, setEditWarned] = useState(false);
   // Abrir el detalle de una nota pedida desde afuera (buscador global).
   useEffect(() => {
     if (!openId) return;
     const found = notes.find(x => x.id === openId);
-    if (found) openDetail(found);
+    if (found) setDetail(found);
     if (onOpenHandled) onOpenHandled();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Solo debe correr cuando llega un pedido nuevo (openId): si dependiera de notes reabriría la nota cada vez que cambian los datos.
   }, [openId]);
 
-  const q = search.trim().toLowerCase();
-  const visible = notes.filter(n => !q || n.title.toLowerCase().includes(q) || (n.content||"").toLowerCase().includes(q));
+  const taggable = taggableUsers(allUsers, currentUserId);
+  const nameOf = (id) => { const u = allUsers.find(x => x.user_id===id); return u ? userDisplayName(u) : null; };
+  const people = allUsers.filter(u => u.role!=="vendedor");
+  const visible = sortNotes(filterNotes(notes, filters));
+  const filtering = !!(filters.q.trim() || filters.kind || filters.personId || filters.from || filters.to);
+  const today = baDateISO();
 
   function canEdit(note) { return !!note && (note.author_id===currentUserId || isAdmin); }
-
   const fmtDate = (iso) => {
     if (!iso) return "";
     const d = new Date(iso);
     return `${String(d.getDate()).padStart(2,"0")}/${String(d.getMonth()+1).padStart(2,"0")}/${d.getFullYear()} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
   };
+  const authorName = (n) => nameOf(n.author_id) || n.author_email;
 
-  const warningBanner = (onConfirm) => (
-    <div style={{ background:"#FFF7E6",border:"1px solid #FBBF24",borderRadius:8,padding:"10px 12px",fontSize:12.5,color:"#92400E",display:"flex",justifyContent:"space-between",alignItems:"center",gap:10 }}>
-      <span>⚠️ Esto parece una contraseña, token o API key. No la guardes acá — usá el gestor de contraseñas del equipo.</span>
-      <button type="button" onClick={onConfirm} style={{ background:"none",border:"1px solid #92400E",color:"#92400E",borderRadius:6,padding:"4px 10px",fontSize:12,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap" }}>Guardar igual</button>
-    </div>
-  );
+  function openNew(kind) { setForm(emptyNoteForm(kind, today)); setEditingId(null); setWarned(false); setFormError(""); }
+  function openEdit(note) { setDetail(null); setForm(formFromNote(note)); setEditingId(note.id); setWarned(false); setFormError(""); }
+  function closeForm() { setForm(null); setEditingId(null); setWarned(false); setFormError(""); }
+  const setF = (patch, resetWarn=false) => { setForm(f => ({ ...f, ...patch })); if (resetWarn) setWarned(false); };
 
-  async function createNote(e) {
-    e.preventDefault();
-    if (!newForm.title.trim()) return;
-    if (looksLikeSecret(newForm.content) && !newWarned) { setNewWarned(true); return; }
-    setSaving(true);
-    await sb.from("notes").insert({
-      id: newLocalId("note"),
-      title: newForm.title.trim(),
-      content: newForm.content.trim() || null,
-      author_id: currentUserId,
-      author_email: currentUserEmail,
-    });
+  async function saveForm(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const built = buildNotePayload(form, currentUserId);
+    if (!built.ok) { setFormError(built.error); return; }
+    if (looksLikeSecret(formText(form)) && !warned) { setWarned(true); return; }
+    setSaving(true); setFormError("");
+    let error = null;
+    if (editingId) {
+      const r = await sb.from("notes").update({ ...built.value, updated_at:new Date().toISOString() }).eq("id", editingId).select("id");
+      error = r.error || ((r.data||[]).length ? null : { message:"tu usuario no tiene permiso para editar esta nota" });
+    } else {
+      const r = await sb.from("notes").insert({ id:newLocalId("note"), ...built.value, author_id:currentUserId, author_email:currentUserEmail });
+      error = r.error;
+    }
     setSaving(false);
-    setNewForm({ title:"", content:"" });
-    setNewWarned(false);
-    setShowNew(false);
-    onRefresh();
-  }
-
-  function openDetail(note) {
-    setDetail(note);
-    setEditing(false);
-    setEditForm({ title:note.title, content:note.content||"" });
-    setEditWarned(false);
-  }
-
-  async function saveEdit() {
-    if (!editForm.title.trim()) return;
-    if (looksLikeSecret(editForm.content) && !editWarned) { setEditWarned(true); return; }
-    const patch = { title: editForm.title.trim(), content: editForm.content.trim() || null, updated_at: new Date().toISOString() };
-    await sb.from("notes").update(patch).eq("id", detail.id);
-    setDetail(d => ({ ...d, ...patch }));
-    setEditing(false);
-    setEditWarned(false);
+    if (error) { setFormError("No se pudo guardar: "+error.message); return; }
+    closeForm();
     onRefresh();
   }
 
@@ -4291,98 +4280,179 @@ function NotesView({ notes, currentUserId, currentUserEmail, isAdmin, onRefresh,
     onRefresh();
   }
 
+  const warningBanner = (
+    <div style={{ background:"#FFF7E6",border:"1px solid #FBBF24",borderRadius:8,padding:"10px 12px",fontSize:12.5,color:"#92400E",display:"flex",justifyContent:"space-between",alignItems:"center",gap:10 }}>
+      <span>⚠️ Esto parece una contraseña, token o API key. No la guardes acá — usá el gestor de contraseñas del equipo.</span>
+      <button type="button" onClick={saveForm} style={{ background:"none",border:"1px solid #92400E",color:"#92400E",borderRadius:6,padding:"4px 10px",fontSize:12,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap" }}>Guardar igual</button>
+    </div>
+  );
+  const chip = (text, color="#555", bg="#F4F4F5") => <span style={{ fontSize:11,fontWeight:600,color,background:bg,borderRadius:20,padding:"2px 8px",whiteSpace:"nowrap" }}>{text}</span>;
+  const taggedChips = (ids) => ids.map(id => nameOf(id)).filter(Boolean);
+  const overlay = { position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20 };
+
   return (
     <>
-      <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16,gap:12,flexWrap:"wrap" }}>
+      <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,gap:12,flexWrap:"wrap" }}>
         <div>
           <div style={{ fontSize:20,fontWeight:700,color:"#111" }}>Notas</div>
-          <div style={{ fontSize:13,color:"#888",marginTop:4 }}>{notes.length} notas del equipo</div>
+          <div style={{ fontSize:13,color:"#888",marginTop:4 }}>{notes.length} {notes.length===1?"nota":"notas"} que podés ver</div>
         </div>
         <div style={{ display:"flex",gap:8,alignItems:"center",flexWrap:"wrap" }}>
-          <input className="spicy-input" aria-label="Buscar notas" placeholder="Buscar por título o contenido…" value={search} onChange={e=>setSearch(e.target.value)} style={{ width:260 }}/>
-          <button className="spicy-btn-primary" onClick={()=>{ setNewForm({title:"",content:""}); setNewWarned(false); setShowNew(true); }}>+ Nueva nota</button>
+          <button className="spicy-btn-secondary" onClick={()=>openNew("libre")}>+ Nota</button>
+          <button className="spicy-btn-primary" onClick={()=>openNew("reunion")}>🗓️ Nueva reunión</button>
         </div>
+      </div>
+
+      <div style={{ display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginBottom:16 }}>
+        <input className="spicy-input" aria-label="Buscar notas" placeholder="Buscar por título o contenido…" value={filters.q} onChange={e=>setFilter("q",e.target.value)} style={{ width:240 }}/>
+        <select className="spicy-select" aria-label="Filtrar por tipo" value={filters.kind} onChange={e=>setFilter("kind",e.target.value)}>
+          <option value="">Todos los tipos</option>
+          {NOTE_KINDS.map(k=><option key={k.key} value={k.key}>{k.emoji} {k.label}</option>)}
+        </select>
+        <select className="spicy-select" aria-label="Filtrar por persona" value={filters.personId} onChange={e=>setFilter("personId",e.target.value)}>
+          <option value="">Todas las personas</option>
+          {people.map(u=><option key={u.user_id} value={u.user_id}>{userDisplayName(u)}</option>)}
+        </select>
+        <label style={{ fontSize:12,color:"#666",display:"flex",alignItems:"center",gap:4 }}>Desde <input type="date" className="spicy-input" value={filters.from} onChange={e=>setFilter("from",e.target.value)} style={{ width:140 }}/></label>
+        <label style={{ fontSize:12,color:"#666",display:"flex",alignItems:"center",gap:4 }}>Hasta <input type="date" className="spicy-input" value={filters.to} onChange={e=>setFilter("to",e.target.value)} style={{ width:140 }}/></label>
+        {filtering && <button className="spicy-btn-secondary" onClick={()=>setFilters({ q:"",kind:"",personId:"",from:"",to:"" })}>Limpiar</button>}
       </div>
 
       {visible.length===0 ? (
         <div className="spicy-card" style={{ padding:32,textAlign:"center",color:"#999",fontSize:14 }}>
-          {notes.length===0 ? "Todavía no hay notas. Creá la primera." : "No hay notas que coincidan con la búsqueda."}
+          {notes.length===0 ? "Todavía no hay notas. Creá la primera." : "No hay notas que coincidan con los filtros."}
         </div>
       ) : (
         <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
-          {visible.map(n=>(
-            <div key={n.id} className="spicy-card" onClick={()=>openDetail(n)} style={{ padding:16,cursor:"pointer",display:"flex",flexDirection:"column",gap:4 }}>
-              <div style={{ fontSize:15,fontWeight:700,color:"#111" }}>{n.title}</div>
-              {n.content && <div style={{ fontSize:13,color:"#666",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{n.content}</div>}
-              <div style={{ fontSize:11,color:"#999",marginTop:2 }}>{n.author_email} · {fmtDate(n.updated_at)}</div>
-            </div>
-          ))}
+          {visible.map(n=>{
+            const k = kindInfo(n.kind), v = visibilityInfo(n.visibility);
+            const names = taggedChips(n.tagged_user_ids||[]);
+            const preview = n.kind==="reunion" ? (n.blocks?.temas || n.content) : n.content;
+            return (
+              <div key={n.id} className="spicy-card" onClick={()=>setDetail(n)} style={{ padding:16,cursor:"pointer",display:"flex",flexDirection:"column",gap:4 }}>
+                <div style={{ display:"flex",alignItems:"center",gap:8,flexWrap:"wrap" }}>
+                  <div style={{ fontSize:15,fontWeight:700,color:"#111" }}>{n.title}</div>
+                  {n.kind==="reunion" && chip(`${k.emoji} ${k.label}`, "#533AB7", "#F1EEFB")}
+                  {n.visibility!=="todos" && chip(`${v.emoji} ${v.short}`)}
+                </div>
+                {preview && <div style={{ fontSize:13,color:"#666",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{preview}</div>}
+                <div style={{ fontSize:11,color:"#999",marginTop:2 }}>
+                  📅 {fmtDay(n.note_date||String(n.created_at).slice(0,10))} · {authorName(n)}
+                  {names.length>0 && <> · 👥 {names.slice(0,3).join(", ")}{names.length>3 ? ` +${names.length-3}` : ""}</>}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
-      {showNew && (
-        <div onClick={()=>setShowNew(false)} style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20 }}>
-          <div onClick={e=>e.stopPropagation()} style={{ background:"white",borderRadius:16,width:"100%",maxWidth:520,maxHeight:"85vh",overflowY:"auto",padding:24 }}>
-            <div style={{ fontSize:16,fontWeight:700,color:"#111",marginBottom:16 }}>Nueva nota</div>
-            <form onSubmit={createNote} style={{ display:"flex",flexDirection:"column",gap:12 }}>
+      {form && (
+        <div onClick={closeForm} style={overlay}>
+          <div onClick={e=>e.stopPropagation()} style={{ background:"white",borderRadius:16,width:"100%",maxWidth:600,maxHeight:"90vh",overflowY:"auto",padding:24 }}>
+            <div style={{ fontSize:16,fontWeight:700,color:"#111",marginBottom:14 }}>
+              {editingId ? "Editar" : "Nueva"} {form.kind==="reunion" ? "reunión" : "nota"}
+            </div>
+            <form onSubmit={saveForm} style={{ display:"flex",flexDirection:"column",gap:12 }}>
+              {!editingId && (
+                <div style={{ display:"flex",gap:6 }} role="group" aria-label="Tipo de nota">
+                  {NOTE_KINDS.map(k=>(
+                    <button key={k.key} type="button" onClick={()=>setF({ kind:k.key }, true)} aria-pressed={form.kind===k.key}
+                      className={form.kind===k.key ? "spicy-btn-primary" : "spicy-btn-secondary"} style={{ fontSize:12.5,padding:"6px 12px" }}>{k.emoji} {k.label}</button>
+                  ))}
+                </div>
+              )}
               <label style={{ fontSize:12,color:"#666",fontWeight:500 }}>Título
-                <input className="spicy-input" value={newForm.title} onChange={e=>{ setNewForm(f=>({...f,title:e.target.value})); setNewWarned(false); }} style={{ width:"100%",marginTop:4 }} autoFocus required/>
+                <input className="spicy-input" value={form.title} onChange={e=>setF({ title:e.target.value })} style={{ width:"100%",marginTop:4 }} placeholder={form.kind==="reunion" ? "Ej: Reunión con Joaco — roadmap de diciembre" : ""} autoFocus/>
               </label>
-              <label style={{ fontSize:12,color:"#666",fontWeight:500 }}>Contenido
-                <textarea className="spicy-input" rows={8} value={newForm.content} onChange={e=>{ setNewForm(f=>({...f,content:e.target.value})); setNewWarned(false); }} style={{ width:"100%",marginTop:4,resize:"vertical" }}/>
-              </label>
-              {newWarned && warningBanner(createNote)}
+              <div style={{ display:"flex",gap:12,flexWrap:"wrap" }}>
+                <label style={{ fontSize:12,color:"#666",fontWeight:500 }}>{form.kind==="reunion" ? "Fecha de la reunión" : "Fecha"}
+                  <input type="date" className="spicy-input" value={form.note_date||""} onChange={e=>setF({ note_date:e.target.value })} style={{ display:"block",marginTop:4 }}/>
+                </label>
+                <label style={{ fontSize:12,color:"#666",fontWeight:500,flex:1,minWidth:220 }}>Quién la puede ver
+                  <select className="spicy-select" value={form.visibility} onChange={e=>setF({ visibility:e.target.value })} style={{ display:"block",width:"100%",marginTop:4 }}>
+                    {NOTE_VISIBILITY.map(v=><option key={v.key} value={v.key}>{v.emoji} {v.label}</option>)}
+                  </select>
+                </label>
+              </div>
+              <div>
+                <div style={{ fontSize:12,color:"#666",fontWeight:500,marginBottom:6 }}>{form.kind==="reunion" ? "Participantes" : "Etiquetar personas"}{form.visibility==="etiquetados" ? " (les da acceso a la nota)" : ""}</div>
+                <AssigneesPickerLocal selectedIds={form.tagged} allUsers={taggable} onChange={ids=>setF({ tagged:ids })} emptyLabel="Nadie etiquetado"/>
+                {form.visibility==="etiquetados" && form.tagged.length===0 && <div style={{ fontSize:11.5,color:"#999",marginTop:6 }}>Mientras no etiquetes a nadie, solo la ves vos y los admins.</div>}
+                {form.visibility==="privada" && form.tagged.length>0 && <div style={{ fontSize:11.5,color:"#B45309",marginTop:6 }}>Con «Solo yo y los admins» las personas etiquetadas no van a poder verla. Elegí «Las personas etiquetadas» para darles acceso.</div>}
+                {form.visibility==="todos" && <div style={{ fontSize:11.5,color:"#999",marginTop:6 }}>La ve todo el equipo; etiquetar sirve para marcar a quién involucra.</div>}
+              </div>
+              {form.kind==="reunion" ? MEETING_BLOCKS.map(b=>(
+                <label key={b.key} style={{ fontSize:12,color:"#666",fontWeight:500 }}>{b.label}
+                  <textarea className="spicy-input" rows={b.key==="temas"?5:3} value={form.blocks[b.key]} placeholder={b.placeholder}
+                    onChange={e=>setF({ blocks:{ ...form.blocks, [b.key]:e.target.value } }, true)} style={{ width:"100%",marginTop:4,resize:"vertical" }}/>
+                </label>
+              )) : (
+                <label style={{ fontSize:12,color:"#666",fontWeight:500 }}>Contenido
+                  <textarea className="spicy-input" rows={9} value={form.content} onChange={e=>setF({ content:e.target.value }, true)} style={{ width:"100%",marginTop:4,resize:"vertical" }}/>
+                </label>
+              )}
+              {warned && warningBanner}
+              {formError && <div role="alert" style={{ fontSize:12.5,color:ST_RED }}>{formError}</div>}
               <div style={{ display:"flex",justifyContent:"flex-end",gap:8,marginTop:4 }}>
-                <button type="button" className="spicy-btn-secondary" onClick={()=>setShowNew(false)}>Cancelar</button>
-                <button type="submit" className="spicy-btn-primary" disabled={saving||!newForm.title.trim()}>{newWarned ? "Guardar igual" : "Crear nota"}</button>
+                <button type="button" className="spicy-btn-secondary" onClick={closeForm}>Cancelar</button>
+                <button type="submit" className="spicy-btn-primary" disabled={saving||!form.title.trim()}>{warned ? "Guardar igual" : (editingId ? "Guardar" : (form.kind==="reunion" ? "Crear reunión" : "Crear nota"))}</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {detail && (
-        <div onClick={()=>setDetail(null)} style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20 }}>
-          <div onClick={e=>e.stopPropagation()} style={{ background:"white",borderRadius:16,width:"100%",maxWidth:560,maxHeight:"85vh",overflowY:"auto",padding:24,display:"flex",flexDirection:"column",gap:12 }}>
-            <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start" }}>
-              {editing ? (
-                <input value={editForm.title} onChange={e=>{ setEditForm(f=>({...f,title:e.target.value})); setEditWarned(false); }}
-                  style={{ fontSize:16,fontWeight:700,color:"#111",border:"none",outline:"none",flex:1,padding:0,fontFamily:"inherit",background:"transparent" }} autoFocus/>
-              ) : (
-                <div style={{ fontSize:16,fontWeight:700,color:"#111" }}>{detail.title}</div>
-              )}
-              <button onClick={()=>setDetail(null)} style={{ background:"none",border:"none",cursor:"pointer",fontSize:22,color:"#ccc",lineHeight:1 }}>×</button>
-            </div>
-            <div style={{ fontSize:11,color:"#999" }}>{detail.author_email} · última edición {fmtDate(detail.updated_at)}</div>
-
-            {editing ? (
-              <textarea value={editForm.content} onChange={e=>{ setEditForm(f=>({...f,content:e.target.value})); setEditWarned(false); }} className="spicy-input" rows={10} style={{ width:"100%",resize:"vertical" }}/>
-            ) : (
-              <div style={{ fontSize:14,color:"#333",whiteSpace:"pre-wrap",lineHeight:1.5 }}>
-                {detail.content ? linkifyText(detail.content) : <span style={{ color:"#bbb" }}>Sin contenido.</span>}
+      {detail && (() => {
+        const k = kindInfo(detail.kind), v = visibilityInfo(detail.visibility);
+        const ids = detail.tagged_user_ids||[];
+        return (
+          <div onClick={()=>setDetail(null)} style={overlay}>
+            <div onClick={e=>e.stopPropagation()} style={{ background:"white",borderRadius:16,width:"100%",maxWidth:600,maxHeight:"88vh",overflowY:"auto",padding:24,display:"flex",flexDirection:"column",gap:12 }}>
+              <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10 }}>
+                <div style={{ fontSize:17,fontWeight:700,color:"#111" }}>{detail.title}</div>
+                <button onClick={()=>setDetail(null)} aria-label="Cerrar" style={{ background:"none",border:"none",cursor:"pointer",fontSize:22,color:"#ccc",lineHeight:1 }}>×</button>
               </div>
-            )}
+              <div style={{ display:"flex",gap:6,flexWrap:"wrap",alignItems:"center" }}>
+                {chip(`📅 ${fmtDay(detail.note_date||String(detail.created_at).slice(0,10))}`, "#111", "#F4F4F5")}
+                {detail.kind==="reunion" && chip(`${k.emoji} ${k.label}`, "#533AB7", "#F1EEFB")}
+                {chip(`${v.emoji} ${v.label}`)}
+              </div>
+              {ids.length>0 && (
+                <div style={{ display:"flex",flexWrap:"wrap",gap:8,alignItems:"center" }}>
+                  <span style={{ fontSize:12,color:"#888" }}>{detail.kind==="reunion" ? "Participantes:" : "Etiquetados:"}</span>
+                  {ids.map(id=>{ const nm = nameOf(id); return nm ? (
+                    <div key={id} style={{ display:"flex",alignItems:"center",gap:5,background:"#F7F7F8",borderRadius:20,padding:"3px 10px 3px 3px" }}>
+                      <Avatar name={nm} size={22}/><span style={{ fontSize:12,color:"#333" }}>{nm}</span>
+                    </div>) : null; })}
+                </div>
+              )}
+              <div style={{ fontSize:11,color:"#999" }}>Escrita por {authorName(detail)} · última edición {fmtDate(detail.updated_at)}</div>
 
-            {editing && editWarned && warningBanner(saveEdit)}
+              {detail.kind==="reunion" && hasBlocks(detail.blocks) ? (
+                <div style={{ display:"flex",flexDirection:"column",gap:14 }}>
+                  {MEETING_BLOCKS.filter(b=>(detail.blocks?.[b.key]||"").trim()).map(b=>(
+                    <div key={b.key}>
+                      <div style={{ fontSize:12,fontWeight:700,color:"#533AB7",textTransform:"uppercase",letterSpacing:0.4,marginBottom:4 }}>{b.label}</div>
+                      <div style={{ fontSize:14,color:"#333",whiteSpace:"pre-wrap",lineHeight:1.5 }}>{linkifyText(detail.blocks[b.key])}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize:14,color:"#333",whiteSpace:"pre-wrap",lineHeight:1.5 }}>
+                  {detail.content ? linkifyText(detail.content) : <span style={{ color:"#bbb" }}>Sin contenido.</span>}
+                </div>
+              )}
 
-            <div style={{ display:"flex",justifyContent:"space-between",marginTop:4 }}>
-              {canEdit(detail) ? (
-                <button className="spicy-btn-secondary" style={{ color:ST_RED,borderColor:ST_RED_BG }} onClick={()=>deleteNote(detail)}>Eliminar nota</button>
-              ) : <span/>}
-              <div style={{ display:"flex",gap:8 }}>
-                {editing ? (
-                  <>
-                    <button className="spicy-btn-secondary" onClick={()=>{ setEditing(false); setEditForm({title:detail.title,content:detail.content||""}); setEditWarned(false); }}>Cancelar</button>
-                    <button className="spicy-btn-primary" onClick={saveEdit} disabled={!editForm.title.trim()}>{editWarned?"Guardar igual":"Guardar"}</button>
-                  </>
-                ) : (
-                  canEdit(detail) && <button className="spicy-btn-primary" onClick={()=>setEditing(true)}>Editar</button>
-                )}
+              <div style={{ display:"flex",justifyContent:"space-between",marginTop:4 }}>
+                {canEdit(detail) ? (
+                  <button className="spicy-btn-secondary" style={{ color:ST_RED,borderColor:ST_RED_BG }} onClick={()=>deleteNote(detail)}>Eliminar nota</button>
+                ) : <span/>}
+                {canEdit(detail) && <button className="spicy-btn-primary" onClick={()=>openEdit(detail)}>Editar</button>}
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </>
   );
 }
@@ -6532,7 +6602,7 @@ export default function SpicyFinanzas() {
       {view==="crm"&&<CrmApp sb={sb} me={meUser} restricted={role==="vendedor"} openId={pendingLink?.type==="crm"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)}/>}
       {canSeeSection("Métricas")&&view.startsWith("metrics")&&<RevenueApp sb={sb} view={view} setView={setView} readOnly={!isAdmin} canSegment={canWriteOps(role)} canSpicy={canSeeSection("Admin Spicy")} onOpenFicha={setCliente360Id}/>}
       {canSeeSection("Admin Spicy")&&view.startsWith("adm_")&&<AdminApp view={view} actor={session.user.email} crmSb={canSeeSection("CRM")?sb:null} openUser={spicyOpen} onOpenUserHandled={()=>setSpicyOpen(null)} onOpenFicha={canSeeSection("Operaciones")?setCliente360Id:null}/>}
-      {view==="notes"&&<NotesView openId={pendingLink?.type==="note"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} notes={notes} currentUserId={session.user.id} currentUserEmail={session.user.email} isAdmin={isAdmin} onRefresh={loadAll}/>}
+      {view==="notes"&&<NotesView openId={pendingLink?.type==="note"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} notes={notes} allUsers={allUsers} currentUserId={session.user.id} currentUserEmail={session.user.email} isAdmin={isAdmin} onRefresh={loadAll}/>}
 
       {/* ADD */}
       {view==="add"&&isAdmin&&(
