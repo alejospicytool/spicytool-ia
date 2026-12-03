@@ -1,6 +1,7 @@
 // Organigrama de Spicytool: los datos que se guardan en la tabla org_chart (supabase_organigrama.sql) y el dibujo los lee tal cual.
 // Cada caja tiene posición y tamaño sobre un lienzo de 1200 × 580, color (verde = persona, naranja = dirección, vacante = puesto sin cubrir)
-// y sus líneas de texto. Las flechas son líneas quebradas que terminan con punta; "dashed" marca apoyo parcial.
+// y sus líneas de texto. Las flechas se definen como "de una caja a otra" (from → to) y el recorrido se calcula solo (orgLayout.js), así siguen
+// pegadas a las cajas cuando se mueven; "dashed" marca apoyo parcial.
 export const ORG_SEED = {
   title: "Organigrama Spicytool",
   subtitle: "Cada área, un dueño. Cada persona, un jefe.",
@@ -20,14 +21,14 @@ export const ORG_SEED = {
     { id: "lucas", x: 830, y: 380, w: 230, h: 100, tone: "green", lines: [{ t: "Lucas", b: true }, { t: "Operaciones + dev" }, { t: "Jefe: Nicolás · apoyo a Jhona" }] },
   ],
   edges: [
-    { id: "hernan-ventas", points: [[185, 165], [185, 230]] },
-    { id: "ventas-santiago", points: [[185, 380], [185, 430]] },
-    { id: "alejo-joaquin", points: [[465, 125], [397, 125], [397, 230]] },
-    { id: "alejo-jhona", points: [[585, 165], [585, 230]] },
-    { id: "alejo-marketing", points: [[640, 165], [640, 200], [815, 200], [815, 230]] },
-    { id: "jhona-franco", points: [[585, 300], [585, 380]] },
-    { id: "jhona-lucas", dashed: true, points: [[650, 300], [650, 340], [945, 340], [945, 380]] },
-    { id: "nico-lucas", points: [[1000, 165], [1000, 380]] },
+    { id: "hernan-ventas", from: "hernan", to: "ventas" },
+    { id: "ventas-santiago", from: "ventas", to: "santiago" },
+    { id: "alejo-joaquin", from: "alejo", to: "joaquin" },
+    { id: "alejo-jhona", from: "alejo", to: "jhona" },
+    { id: "alejo-marketing", from: "alejo", to: "marketing" },
+    { id: "jhona-franco", from: "jhona", to: "franco" },
+    { id: "jhona-lucas", from: "jhona", to: "lucas", dashed: true },
+    { id: "nico-lucas", from: "nico", to: "lucas" },
   ],
   legend: "Sin relleno: puesto vacante. Línea punteada: apoyo parcial.",
 };
@@ -41,8 +42,11 @@ export function cleanOrg(raw) {
     tone: ["green", "orange", "vacant"].includes(n.tone) ? n.tone : "green", align: n.align === "left" ? "left" : "center",
     lines: (Array.isArray(n.lines) ? n.lines : []).filter((l) => l && l.t != null).map((l) => ({ t: String(l.t), b: !!l.b })),
   }));
-  const edges = (Array.isArray(d.edges) ? d.edges : []).filter((e) => e && Array.isArray(e.points) && e.points.length >= 2 && e.points.every((p) => Array.isArray(p) && Number.isFinite(+p[0]) && Number.isFinite(+p[1])))
-    .map((e, i) => ({ id: String(e.id || "e" + i), dashed: !!e.dashed, points: e.points.map((p) => [+p[0], +p[1]]) }));
+  const ids = new Set(nodes.map((n) => n.id));
+  const seen = new Set();
+  const edges = (Array.isArray(d.edges) ? d.edges : []).filter((e) => e && ids.has(String(e.from)) && ids.has(String(e.to)) && String(e.from) !== String(e.to))
+    .map((e) => ({ id: String(e.id || e.from + "-" + e.to), from: String(e.from), to: String(e.to), dashed: !!e.dashed }))
+    .filter((e) => { const k = e.from + ">" + e.to; if (seen.has(k)) return false; seen.add(k); return true; });
   const groups = (Array.isArray(d.groups) ? d.groups : []).filter((g) => g && g.id).map((g) => ({ id: String(g.id), label: String(g.label || ""), x: num(g.x, 0), y: num(g.y, 0), w: num(g.w, 100), h: num(g.h, 100) }));
   return { title: String(d.title || "Organigrama"), subtitle: String(d.subtitle || ""), width: num(d.width, 1200), height: num(d.height, 580), groups, nodes, edges, legend: String(d.legend || "") };
 }

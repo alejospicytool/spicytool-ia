@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ORG_SEED, cleanOrg } from "./orgData.js";
 import OrgChart from "./OrgChart.jsx";
+import { routeEdges } from "./orgLayout.js";
 
 describe("organigrama", () => {
   it("el dibujo inicial no pierde nada al limpiarlo", () => {
@@ -19,15 +20,17 @@ describe("organigrama", () => {
       expect(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h, `${a.id} se pisa con ${b.id}`).toBe(false);
     }
   });
-  it("cada flecha empieza y termina pegada a una caja", () => {
+  it("cada flecha empieza y termina pegada al borde de una caja", () => {
     const o = cleanOrg(ORG_SEED);
-    const toca = (p) => o.nodes.some((n) => p[0] >= n.x - 1 && p[0] <= n.x + n.w + 1 && p[1] >= n.y - 1 && p[1] <= n.y + n.h + 1);
-    for (const e of o.edges) { expect(toca(e.points[0]), `inicio de ${e.id}`).toBe(true); expect(toca(e.points.at(-1)), `fin de ${e.id}`).toBe(true); }
+    const borde = (p) => o.nodes.some((n) => p[0] >= n.x - 1 && p[0] <= n.x + n.w + 1 && p[1] >= n.y - 1 && p[1] <= n.y + n.h + 1 && (Math.abs(p[1] - n.y) < 1 || Math.abs(p[1] - (n.y + n.h)) < 1 || Math.abs(p[0] - n.x) < 1 || Math.abs(p[0] - (n.x + n.w)) < 1));
+    const rutas = routeEdges(o);
+    expect(rutas).toHaveLength(o.edges.length);
+    for (const e of rutas) { expect(borde(e.points[0]), `inicio de ${e.id}`).toBe(true); expect(borde(e.points.at(-1)), `fin de ${e.id}`).toBe(true); }
   });
   it("datos rotos no tiran error y se ignora lo que no se puede dibujar", () => {
-    const o = cleanOrg({ nodes: [{ id: "a", x: "x" }, { nope: 1 }], edges: [{ points: [[1, 2]] }, { points: [[0, 0], [5, 5]], dashed: true }] });
-    expect(o.nodes).toHaveLength(1);
-    expect(o.edges).toHaveLength(1);
+    const o = cleanOrg({ nodes: [{ id: "a", x: "x" }, { id: "b" }, { nope: 1 }], edges: [{ from: "a", to: "zzz" }, { from: "a", to: "a" }, { from: "a", to: "b", dashed: 1 }, { from: "a", to: "b" }] });
+    expect(o.nodes).toHaveLength(2);
+    expect(o.edges).toEqual([{ id: "a-b", from: "a", to: "b", dashed: true }]);
     expect(cleanOrg(null).nodes).toEqual([]);
   });
   it("dibuja los nombres, la vacante y la línea punteada", () => {
