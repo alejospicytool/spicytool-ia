@@ -14,7 +14,7 @@ import RevenueApp from "./revenue/RevenueApp.jsx";
 import AdminApp from "./admin/AdminApp.jsx";
 import { UPCOMING_ENABLED } from "./revenue/proximoCobro.js";
 import GlobalSearch from "./globalSearch/GlobalSearch.jsx";
-import SeguimientoApp, { SeguimientoBanner } from "./seguimiento/SeguimientoApp.jsx";
+import SeguimientoApp from "./seguimiento/SeguimientoApp.jsx";
 import IdeasApp from "./ideas/IdeasApp.jsx";
 import Cliente360 from "./cliente360/Cliente360.jsx";
 import ClientPicker from "./cliente360/ClientPicker.jsx";
@@ -36,12 +36,10 @@ import {
   NOTE_KINDS, NOTE_VISIBILITY, MEETING_BLOCKS, kindInfo, visibilityInfo, taggableUsers, emptyNoteForm, formFromNote, formText,
   buildNotePayload, sortNotes, filterNotes, fmtDay, fmtDayLong, hasBlocks, switchKind,
 } from "./notes/notesLogic.js";
-import CobrosCard from "./inicio/CobrosCard.jsx";
 import { useCobrosRechazados } from "./inicio/useCobrosRechazados.js";
-import MetricasAvisosCard from "./inicio/MetricasAvisosCard.jsx";
 import { useAvisosMetricas } from "./inicio/useAvisosMetricas.js";
 import { useCrmItems } from "./inicio/useCrmItems.js";
-import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda, saludoNombre } from "./inicio/inicioLogic.js";
+import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda, agendaResumen, saludoNombre, tilesInicio } from "./inicio/inicioLogic.js";
 import { meFirstById, meFirstName, myNameIn } from "./meFirst.js";
 import { askConfirm } from "./confirmStore.js";
 import { canWriteOps, canDeleteOps, ROLE_HELP, sectionAllowedByRole } from "./roles.js";
@@ -169,6 +167,9 @@ function BrandStyles() {
         background: white; border-radius: 12px; border: 1px solid #EBEBEB;
         padding: 20px 24px; margin-bottom: 16px;
       }
+      .spicy-cuadro { transition: transform .12s ease, box-shadow .12s ease; }
+      .spicy-cuadro:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,0.07) !important; }
+      .spicy-cuadro:focus-visible { outline: 2px solid ${ST_RED}; outline-offset: 2px; }
       .spicy-kpi {
         background: white; border-radius: 12px; border: 1px solid #EBEBEB; padding: 16px 20px;
       }
@@ -2359,21 +2360,20 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
     canSeeDevs && { key:"devs", label:"Tareas de dev", empty:"No tenés tareas de dev sin cerrar.", onAll:()=>setView("devtasks"),
       rows: devTaskRows.map(({t,last})=>({ id:t.id, title:t.title, fresh:isNew(last), chips:[...(t.fibonacci_score?[String(t.fibonacci_score)]:[]), t.stage], onClick:()=>setView("devtasks") })) },
   ];
-  const tiles = [
-    { label:"Bloqueantes", icon:"🚨", value:agenda.bloqueantes, tone:{ bg:"#FEF0F0", border:"#F8CFCF", fg:"#C42F2F" } },
-    { label:"Vencidas", icon:"⏰", value:agenda.vencidas, tone:{ bg:"#FEF0F0", border:"#F8CFCF", fg:"#C42F2F" } },
-    { label:"Para hoy", icon:"📅", value:agenda.hoy, tone:{ bg:"#FEF6DA", border:"#F5E3A1", fg:"#8A6100" } },
-    { label:"Asignadas sin cerrar", icon:"📌", value:total, tone:null },
-  ];
+  // Seguimiento: cuántos clientes le tocan a esta persona esta semana (solo si ve Operaciones)
+  const seguimiento = canSeeOperaciones ? seguimientoResumen(followup, baDateISO(), meId) : null;
+  const tiles = tilesInicio({ agenda, asignadas: total, seguimiento, cobros: canSeeMetrics ? cobros : null, avisos: canSeeMetrics ? avisosMetricas : null });
+  // Los cuadrados de arriba llevan a su pantalla, o bajan a la parte del Inicio donde está el detalle.
+  const irA = (tile) => {
+    if (tile.target==="hoy" || tile.target==="pendientes") { const el = document.getElementById(tile.target==="hoy" ? "inicio-hoy" : "inicio-pendientes"); if (el) el.scrollIntoView({ behavior:"smooth", block:"start" }); }
+    else setView(tile.target);
+  };
 
   return (
     <>
-      <InicioHeader nombre={saludoNombre(me, currentUserEmail)} tiles={tiles}/>
+      <InicioHeader nombre={saludoNombre(me, currentUserEmail)} tiles={tiles} frase={(canSeeOperaciones||canSeeCrm) ? agendaResumen(agenda) : ""} onTile={irA}/>
       {newCount>0 && <div style={{ fontSize:13,color:"#666",marginBottom:14 }}>🔴 {newCount} cosa{newCount===1?"":"s"} con novedades desde tu última visita (marcadas con un punto rojo).</div>}
 
-      {canSeeOperaciones && <SeguimientoBanner rows={followup} userId={meId} onOpen={()=>setView("seguimiento")}/>}
-      {canSeeMetrics && <CobrosCard info={cobros} onOpenAll={()=>setView("metrics_failed")}/>}
-      {canSeeMetrics && <MetricasAvisosCard info={avisosMetricas} onOpenPlans={()=>setView("metrics_plans")} onOpenChurn={()=>setView("metrics_churn")}/>}
       {(canSeeOperaciones||canSeeCrm) && <HoyCard agenda={agenda} equipoOnboarding={equipoOnb} onOpen={onOpenItem}/>}
 
       {(canSeeOperaciones||canSeeDevs)

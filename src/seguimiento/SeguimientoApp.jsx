@@ -34,30 +34,6 @@ function Modal({ onClose, children, maxWidth = 560 }) {
 const Err = ({ children }) => (children ? <div role="alert" style={{ fontSize: 12, color: "#C42F2F", background: "#FEF0F0", borderRadius: 6, padding: "6px 9px" }}>{children}</div> : null);
 const lbl = { fontSize: 12, color: "#666", fontWeight: 500 };
 
-// ── Cartel de Inicio: cuántos clientes le tocan a esta persona esta semana ─────────────────────────────────────────
-export function SeguimientoBanner({ rows, userId, onOpen }) {
-  const today = baDateISO();
-  const r = resumen(rows, today, userId);
-  if (!r.total) return null;
-  const hot = r.toca > 0;
-  return (
-    <div role="status" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16, padding: "12px 16px", borderRadius: 12, border: `1px solid ${hot ? "#FCE4A0" : "#BFE9D2"}`, background: hot ? "#FEF9E7" : "#EDFAF3" }}>
-      <span style={{ fontSize: 20 }} aria-hidden="true">{hot ? "📞" : "✅"}</span>
-      <div style={{ flex: 1, minWidth: 220 }}>
-        {hot ? (
-          <>
-            <div style={{ fontSize: 14, fontWeight: 700, color: "#111" }}>Esta semana tenés {r.toca} cliente{r.toca === 1 ? "" : "s"} para contactar</div>
-            <div style={{ fontSize: 12, color: "#666" }}>{r.vencidos > 0 ? `${r.vencidos} con el contacto atrasado · ` : ""}{r.tocadosSemana} de {r.total} ya contactados esta semana</div>
-          </>
-        ) : (
-          <div style={{ fontSize: 14, fontWeight: 700, color: "#166534" }}>Estás al día con tus {r.total} cliente{r.total === 1 ? "" : "s"}. No hay contactos pendientes esta semana.</div>
-        )}
-      </div>
-      <button className="spicy-btn-secondary" onClick={onOpen}>Ir a Seguimiento →</button>
-    </div>
-  );
-}
-
 // ── Registrar un toque ──────────────────────────────────────────────────────────────────────────────────────────────
 export function ToqueDialog({ sb, row, today, me, onClose, onSaved }) {
   const [canal, setCanal] = useState("whatsapp");

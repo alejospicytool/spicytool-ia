@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { lateness, agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda, agendaResumen, agendaGrupos, saludoNombre } from "./inicioLogic.js";
+import { lateness, agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda, agendaResumen, agendaGrupos, saludoNombre, tilesInicio } from "./inicioLogic.js";
 import HoyCard from "./HoyCard.jsx";
 
 const HOY = "2026-11-30";
@@ -113,5 +113,38 @@ describe("saludoNombre", () => {
     expect(saludoNombre({ first_name: " Nico " }, "x@y.com")).toBe("Nico");
     expect(saludoNombre(null, "nicolas@spicytool.net")).toBe("Nicolas");
     expect(saludoNombre(null, "")).toBe("");
+  });
+});
+
+describe("tilesInicio", () => {
+  const agenda = { bloqueantes: 0, vencidas: 8, hoy: 1 };
+  it("siempre trae los cuatro de arriba, con el tono según haya o no algo", () => {
+    const t = tilesInicio({ agenda, asignadas: 14 });
+    expect(t.map((x) => [x.key, x.value, x.tone, x.target])).toEqual([["bloqueantes", 0, "neutral", "hoy"], ["vencidas", 8, "red", "hoy"], ["hoy", 1, "amber", "hoy"], ["asignadas", 14, "neutral", "pendientes"]]);
+  });
+  it("sin permisos ni datos no aparecen seguimiento, cobros ni avisos", () => {
+    expect(tilesInicio({ agenda }).length).toBe(4);
+    expect(tilesInicio({ agenda, seguimiento: { total: 0 } }).length).toBe(4);
+  });
+  it("seguimiento: cuántos hay que contactar y cuántos ya se contactaron; al día queda en verde", () => {
+    const s = tilesInicio({ agenda, seguimiento: { total: 11, toca: 3, vencidos: 2, tocadosSemana: 8 } }).find((x) => x.key === "seguimiento");
+    expect(s).toMatchObject({ value: 3, tone: "amber", target: "seguimiento", label: "Clientes para contactar" });
+    expect(s.sub).toBe("2 con el contacto atrasado · 8 de 11 ya contactados");
+    const ok = tilesInicio({ agenda, seguimiento: { total: 5, toca: 0, vencidos: 0, tocadosSemana: 5 } }).find((x) => x.key === "seguimiento");
+    expect(ok).toMatchObject({ value: 0, tone: "green", sub: "Estás al día con tus 5" });
+  });
+  it("cobros rechazados: cantidad, nombres y total en USD; sin ninguno, verde", () => {
+    const items = [{ name: "Sebastian Biglieri", amount: 200, currency: "USD" }, { name: "Matias Ordano", amount: 200, currency: "USD" }, { name: "Otro", amount: 50, currency: "ARS" }];
+    const c = tilesInicio({ agenda, cobros: { count: 3, items } }).find((x) => x.key === "cobros");
+    expect(c).toMatchObject({ value: 3, tone: "red", target: "metrics_failed", label: "Cobros rechazados" });
+    expect(c.sub).toBe("Sebastian Biglieri, Matias Ordano y 1 más · USD 400");
+    expect(tilesInicio({ agenda, cobros: { count: 0, items: [] } }).find((x) => x.key === "cobros")).toMatchObject({ value: 0, tone: "green", sub: "ninguno para recuperar" });
+  });
+  it("métricas: bajas programadas y precios sin clasificar, solo si hay", () => {
+    const avisos = { bajas: { count: 1, mrr: 40, items: [{ name: "Sergio Ruiz", date: "2026-12-07" }] }, precios: [{ priceId: "p1" }, { priceId: "p2" }] };
+    const t = tilesInicio({ agenda, avisos });
+    expect(t.find((x) => x.key === "bajas")).toMatchObject({ value: 1, label: "Baja programada", target: "metrics_churn", sub: "Sergio Ruiz (07/12) · −USD 40 de MRR" });
+    expect(t.find((x) => x.key === "precios")).toMatchObject({ value: 2, label: "Precios sin clasificar", target: "metrics_plans" });
+    expect(tilesInicio({ agenda, avisos: { bajas: { count: 0, items: [] }, precios: [] } }).length).toBe(4);
   });
 });

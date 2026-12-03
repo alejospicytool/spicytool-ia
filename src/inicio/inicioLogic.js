@@ -89,3 +89,49 @@ export function saludoNombre(me, email) {
   const local = String(email || "").split("@")[0];
   return local ? local.charAt(0).toUpperCase() + local.slice(1) : "";
 }
+
+// ── Cuadrados del Inicio ───────────────────────────────────────────────────────────────────────────────────────────
+// Cada cosa que importa de un vistazo es un cuadrado: número grande, qué es y una línea corta. tone: red | amber | green | neutral.
+// `target` dice a dónde lleva al tocarlo: "hoy" y "pendientes" bajan a esa parte del Inicio; el resto es el nombre de una pantalla.
+const nombres = (arr, n = 2) => { const ns = arr.slice(0, n); return ns.join(", ") + (arr.length > n ? ` y ${arr.length - n} más` : ""); };
+const usd0 = (n) => "USD " + Number(n || 0).toLocaleString("es-AR", { maximumFractionDigits: 0 });
+const diaCorto = (iso) => (iso ? `${String(iso).slice(8, 10)}/${String(iso).slice(5, 7)}` : "");
+
+// agenda: buildAgenda(...) · asignadas: cantidad de tickets, tareas y tareas de dev sin cerrar · seguimiento: resumen() de Seguimiento (o null si no lo ve)
+// cobros: cobrosRechazados() (o null mientras carga / sin permiso) · avisos: avisosMetricas() (o null)
+export function tilesInicio({ agenda, asignadas = 0, seguimiento = null, cobros = null, avisos = null } = {}) {
+  const a = agenda || { bloqueantes: 0, vencidas: 0, hoy: 0 };
+  const tiles = [
+    { key: "bloqueantes", icon: "🚨", value: a.bloqueantes, label: "Bloqueantes", sub: a.bloqueantes ? "no pueden esperar" : "todo tranquilo", tone: a.bloqueantes ? "red" : "neutral", target: "hoy" },
+    { key: "vencidas", icon: "⏰", value: a.vencidas, label: "Vencidas", sub: a.vencidas ? "ya pasó la fecha" : "nada atrasado", tone: a.vencidas ? "red" : "neutral", target: "hoy" },
+    { key: "hoy", icon: "📅", value: a.hoy, label: "Para hoy", sub: a.hoy ? "te toca hacerlas hoy" : "nada para hoy", tone: a.hoy ? "amber" : "neutral", target: "hoy" },
+    { key: "asignadas", icon: "📌", value: asignadas, label: "Asignadas sin cerrar", sub: "tickets, tareas y devs", tone: "neutral", target: "pendientes" },
+  ];
+  if (seguimiento && seguimiento.total > 0) {
+    const s = seguimiento;
+    tiles.push({
+      key: "seguimiento", icon: s.toca ? "📞" : "✅", value: s.toca, label: s.toca === 1 ? "Cliente para contactar" : "Clientes para contactar",
+      sub: s.toca ? `${s.vencidos ? s.vencidos + " con el contacto atrasado · " : ""}${s.tocadosSemana} de ${s.total} ya contactados` : `Estás al día con tus ${s.total}`,
+      tone: s.toca ? "amber" : "green", target: "seguimiento",
+    });
+  }
+  if (cobros) {
+    const total = cobros.items.reduce((n, i) => n + (i.currency === "USD" ? i.amount : 0), 0);
+    tiles.push({
+      key: "cobros", icon: cobros.count ? "⚠️" : "💳", value: cobros.count, label: cobros.count === 1 ? "Cobro rechazado" : "Cobros rechazados",
+      sub: cobros.count ? `${nombres(cobros.items.map((i) => i.name))}${total ? " · " + usd0(total) : ""}` : "ninguno para recuperar",
+      tone: cobros.count ? "red" : "green", target: "metrics_failed",
+    });
+  }
+  if (avisos && avisos.bajas && avisos.bajas.count > 0) {
+    const b = avisos.bajas;
+    tiles.push({
+      key: "bajas", icon: "📉", value: b.count, label: b.count === 1 ? "Baja programada" : "Bajas programadas",
+      sub: `${nombres(b.items.map((i) => `${i.name} (${diaCorto(i.date)})`))}${b.mrr ? " · −" + usd0(b.mrr) + " de MRR" : ""}`, tone: "amber", target: "metrics_churn",
+    });
+  }
+  if (avisos && avisos.precios && avisos.precios.length > 0) {
+    tiles.push({ key: "precios", icon: "🏷️", value: avisos.precios.length, label: avisos.precios.length === 1 ? "Precio sin clasificar" : "Precios sin clasificar", sub: "tienen clientes pero no suman al MRR", tone: "amber", target: "metrics_plans" });
+  }
+  return tiles;
+}
