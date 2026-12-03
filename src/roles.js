@@ -4,7 +4,7 @@
 //   dev     crea, edita y borra.
 //   editor  igual que dev (desde el 30/11/2026).
 //   reader  solo lee.
-//   vendedor  solo Inicio y CRM, y en el CRM solo los negocios y tareas que creó o que tienen su nombre (la base lo hace cumplir: supabase_crm_rol_vendedor.sql).
+//   vendedor  solo Inicio, CRM y el organigrama (Equipo), y en el CRM solo los negocios y tareas que creó o que tienen su nombre (la base lo hace cumplir: supabase_crm_rol_vendedor.sql).
 export const ROLES = ["admin", "dev", "editor", "reader", "vendedor"];
 export const ROLE_HELP = {
   admin: "Todo",
@@ -15,7 +15,7 @@ export const ROLE_HELP = {
 };
 export const isVendedor = (role) => role === "vendedor";
 // Secciones del menú que ve un vendedor (todo lo demás queda cerrado, también en la base).
-export const VENDEDOR_SECTIONS = ["Inicio", "CRM"];
+export const VENDEDOR_SECTIONS = ["Inicio", "CRM", "Equipo"]; // Equipo = organigrama: lo ve todo el mundo
 // true/false si el rol decide por sí solo si ve una sección; null = el rol no decide (se aplica la regla de siempre: admin, sección habilitada, secciones libres).
 export const sectionAllowedByRole = (role, label) => (isVendedor(role) ? VENDEDOR_SECTIONS.includes(label) : null);
 export const canWriteOps = (role) => role === "admin" || role === "dev" || role === "editor";

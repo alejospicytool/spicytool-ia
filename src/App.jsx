@@ -31,6 +31,7 @@ import { configureFollowupApi, syncFollowupTasks } from "./seguimiento/followupA
 import HoyCard from "./inicio/HoyCard.jsx";
 import InicioHeader from "./inicio/InicioHeader.jsx";
 import MisPendientes from "./inicio/MisPendientes.jsx";
+import OrganigramaView from "./organigrama/OrganigramaView.jsx";
 import CobrosCard from "./inicio/CobrosCard.jsx";
 import { useCobrosRechazados } from "./inicio/useCobrosRechazados.js";
 import MetricasAvisosCard from "./inicio/MetricasAvisosCard.jsx";
@@ -218,7 +219,7 @@ function BrandStyles() {
 
 // ── Nav icon map ───────────────────────────────────────────────────────────
 const NAV_ICONS = {
-  inicio:"🏠", notes:"📝", ideas:"💡", mytime:"⏱️", timeadmin:"🕒",
+  inicio:"🏠", notes:"📝", ideas:"💡", mytime:"⏱️", timeadmin:"🕒", organigrama:"🧩",
   dashboard:"▦", accounts:"🏦", add:"+", history:"☰", runway:"📈", pnl:"📊",
   referrals:"🤝",
   services:"⚡", categories:"⊞",
@@ -229,7 +230,7 @@ const NAV_ICONS = {
   adm_users:"🛡️", adm_companies:"🏢", adm_whatsapp:"💬", adm_support:"🎧",
 };
 const NAV_LABELS = {
-  inicio:"Inicio", notes:"Notas", ideas:"Ideas y feedback", mytime:"Mi tiempo", timeadmin:"Control de jornada",
+  inicio:"Inicio", notes:"Notas", ideas:"Ideas y feedback", mytime:"Mi tiempo", timeadmin:"Control de jornada", organigrama:"Organigrama",
   dashboard:"Resumen financiero", accounts:"Cuentas", add:"Registrar", history:"Historial", runway:"Runway", pnl:"P&L",
   referrals:"Referidos",
   services:"Servicios", categories:"Categorías",
@@ -257,7 +258,7 @@ const SUPPORT_SECTION = "Admin Spicy: soporte"; // entrar como usuario (abre la 
 // es la landing personal, Notas es información de equipo que cualquiera puede
 // ver y crear (según el pedido), y Tiempo es el control de jornada de cada persona
 // ("Mi tiempo"); su vista de admin ("Control de jornada") está en ADMIN_ONLY_VIEWS.
-const ALWAYS_VISIBLE_SECTIONS = ["Inicio","Notas","Ideas","Tiempo"]; // Ideas y feedback lo ve y lo carga cualquier usuario con sesión
+const ALWAYS_VISIBLE_SECTIONS = ["Inicio","Notas","Ideas","Tiempo","Equipo"]; // Ideas y feedback lo ve y lo carga cualquier usuario con sesión
 
 const NAV_SECTIONS = [
   {
@@ -278,6 +279,11 @@ const NAV_SECTIONS = [
   {
     label: "Tiempo",
     views: ["mytime","timeadmin"],
+    adminOnly: false,
+  },
+  {
+    label: "Equipo",
+    views: ["organigrama"],
     adminOnly: false,
   },
   {
@@ -6509,6 +6515,7 @@ export default function SpicyFinanzas() {
       {view==="opsdash"&&<OperationsSummaryView tickets={tickets} tasks={tasks} statusHistory={ticketStatusHistory} assignees={entityAssignees} allUsers={allUsers} setView={setView}/>}
       {view==="tickets"&&<TicketsView tickets={tickets} statusHistory={ticketStatusHistory} allUsers={allUsers} currentUserEmail={session.user.email} currentUserId={session.user.id} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} devTasks={devTasks} setView={setView} onRefresh={loadAll} openId={pendingLink?.type==="ticket"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} followup={followup} clientLinks={clientLinks}/>}
       {view==="tasks"&&<TasksView tasks={tasks} allUsers={allUsers} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} currentUserEmail={session.user.email} currentUserId={session.user.id} onRefresh={refreshAndSyncCalendar} openId={pendingLink?.type==="task"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} setView={setView}/>}
+      {view==="organigrama"&&<OrganigramaView sb={sb}/>}
       {view==="ideas"&&<IdeasApp openId={pendingLink?.type==="idea"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} sb={sb} ideas={ideas} votes={ideaVotes} images={ideaImages} devTasks={devTasks} allUsers={allUsers} me={{ id:session.user.id, email:session.user.email }}
         canTriage={canWriteOps(role)} canDelete={canDeleteOps(role)} canSeeDevs={canSeeSection("Devs")} onRefresh={loadAll}
         onOpenDevTask={(id)=>{ setPendingLink({ type:"dev_task", id }); setView("devtasks"); }}
