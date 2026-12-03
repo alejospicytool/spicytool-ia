@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { askConfirm } from "../confirmStore.js";
 import {
-  IDEA_TYPES, IDEA_COLUMNS, MANUAL_STATUSES, IMAGES_MAX, typeInfo, displayStatus, validateIdea, validateImage, safeFileName, voteCount, hasVoted, sortIdeas, canEditIdea, buildDevTask,
+  IDEA_TYPES, IDEA_COLUMNS, IDEA_PRIORITIES, MANUAL_STATUSES, IMAGES_MAX, typeInfo, priorityInfo, displayStatus, validateIdea, validateImage, safeFileName, voteCount, hasVoted, sortIdeas, canEditIdea, buildDevTask,
 } from "./ideasLogic.js";
 
 const RED = "#EF3E3E";
@@ -232,7 +232,7 @@ function QuickCapture({ sb, me, onCreated }) {
 
 // ── Pantalla principal ──────────────────────────────────────────────────────────────────────────────────────────────
 export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers, me, canTriage, canDelete, canSeeDevs, onOpenDevTask, onRefresh, renderComments, openId = null, onOpenHandled = null }) {
-  const [fType, setFType] = useState(""), [mine, setMine] = useState(false), [q, setQ] = useState("");
+  const [fType, setFType] = useState(""), [fPrio, setFPrio] = useState(""), [mine, setMine] = useState(false), [q, setQ] = useState("");
   const [detailId, setDetailId] = useState(null);
   // Abrir una idea pedida desde afuera (buscador global).
   useEffect(() => {
@@ -253,9 +253,9 @@ export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers,
 
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return sortIdeas(ideas, votes).filter((i) => (!fType || i.type === fType) && (!mine || i.author_id === me.id)
+    return sortIdeas(ideas, votes).filter((i) => (!fType || i.type === fType) && (!fPrio || (fPrio === "sin" ? !i.priority : i.priority === fPrio)) && (!mine || i.author_id === me.id)
       && (!t || [i.title, i.description, i.requested_by, i.author_email].some((x) => String(x || "").toLowerCase().includes(t))));
-  }, [ideas, votes, fType, mine, q, me.id]);
+  }, [ideas, votes, fType, fPrio, mine, q, me.id]);
   const byColumn = (col) => shown.filter((i) => displayStatus(i, taskOf(i)).column === col);
 
   async function toggleVote(idea) {
@@ -267,6 +267,12 @@ export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers,
   async function setStatus(idea, status) {
     const { data, error } = await sb.from("ideas").update({ status }).eq("id", idea.id).select("id");
     if (error || !data || !data.length) { setNotice("No se pudo cambiar el estado" + (error ? ": " + error.message : ": tu usuario no tiene permiso para ordenar ideas")); return; }
+    onRefresh();
+  }
+
+  async function setPriority(idea, priority) {
+    const { data, error } = await sb.from("ideas").update({ priority: priority || null }).eq("id", idea.id).select("id");
+    if (error || !data || !data.length) { setNotice("No se pudo cambiar la prioridad" + (error ? ": " + error.message : ": tu usuario no tiene permiso para ordenar ideas")); return; }
     onRefresh();
   }
 
@@ -316,6 +322,7 @@ export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers,
         {imgs[0] && <div style={{ marginBottom: 8 }}><Thumb sb={sb} path={imgs[0].storage_path} name={imgs[0].file_name} height={86} /></div>}
         <div style={{ fontSize: 13, fontWeight: 600, color: "#111", overflowWrap: "anywhere" }}>{idea.title}</div>
         <div style={{ display: "flex", gap: 5, flexWrap: "wrap", margin: "6px 0" }}>
+          {priorityInfo(idea.priority) && <Chip color={priorityInfo(idea.priority).color} bg={priorityInfo(idea.priority).bg} title="Prioridad">⚑ {priorityInfo(idea.priority).label}</Chip>}
           <Chip>{t.emoji} {t.label}</Chip>
           {ds.detail && <Chip color="#533AB7" bg="#F1EEFB">{ds.detail}</Chip>}
           {imgs.length > 1 && <Chip title="Imágenes adjuntas">🖼 {imgs.length}</Chip>}
@@ -346,6 +353,11 @@ export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers,
           <option value="">Todos los tipos</option>
           {IDEA_TYPES.map((t) => <option key={t.key} value={t.key}>{t.emoji} {t.label}</option>)}
         </select>
+        <select aria-label="Filtrar por prioridad" className="spicy-select" value={fPrio} onChange={(e) => setFPrio(e.target.value)}>
+          <option value="">Todas las prioridades</option>
+          {IDEA_PRIORITIES.map((p) => <option key={p.key} value={p.key}>⚑ {p.label}</option>)}
+          <option value="sin">Sin prioridad</option>
+        </select>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#666" }}><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Solo las mías</label>
         <input aria-label="Buscar idea" className="spicy-input" placeholder="Buscar idea…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 220 }} />
         <span style={{ fontSize: 12, color: "#aaa" }}>{shown.length} de {ideas.length} ideas</span>
@@ -367,14 +379,14 @@ export default function IdeasApp({ sb, ideas, votes, images, devTasks, allUsers,
       </div>
 
       {detail && <IdeaDetail key={detail.id} sb={sb} idea={detail} images={imagesOf(detail.id)} votes={votes} me={me} nameOf={nameOf} task={taskOf(detail)} canTriage={canTriage} canDelete={canDelete} canSeeDevs={canSeeDevs}
-        busy={busyId === detail.id} onClose={() => setDetailId(null)} onVote={() => toggleVote(detail)} onSetStatus={(s) => setStatus(detail, s)} onSend={() => sendToDevs(detail)} onRemove={() => removeIdea(detail)}
+        busy={busyId === detail.id} onClose={() => setDetailId(null)} onVote={() => toggleVote(detail)} onSetStatus={(s) => setStatus(detail, s)} onSetPriority={(p) => setPriority(detail, p)} onSend={() => sendToDevs(detail)} onRemove={() => removeIdea(detail)}
         onOpenDevTask={() => { setDetailId(null); onOpenDevTask(detail.dev_task_id); }} onChanged={onRefresh} onNotice={setNotice} comments={renderComments(detail.id)} />}
     </>
   );
 }
 
 // ── Detalle de una idea ────────────────────────────────────────────────────────────────────────────────────────────
-function IdeaDetail({ sb, idea, images, votes, me, nameOf, task, canTriage, canDelete, canSeeDevs, busy, onClose, onVote, onSetStatus, onSend, onRemove, onOpenDevTask, onChanged, onNotice, comments }) {
+function IdeaDetail({ sb, idea, images, votes, me, nameOf, task, canTriage, canDelete, canSeeDevs, busy, onClose, onVote, onSetStatus, onSetPriority, onSend, onRemove, onOpenDevTask, onChanged, onNotice, comments }) {
   const [editing, setEditing] = useState(false);
   const [f, setF] = useState({ title: idea.title, description: idea.description || "", type: idea.type, requestedBy: idea.requested_by || "" });
   const [errors, setErrors] = useState({}); const [msg, setMsg] = useState(""); const [saving, setSaving] = useState(false);
@@ -418,6 +430,7 @@ function IdeaDetail({ sb, idea, images, votes, me, nameOf, task, canTriage, canD
             : <div style={{ fontSize: 17, fontWeight: 700, color: "#111", overflowWrap: "anywhere" }}>{idea.title}</div>}
           <Err>{errors.title}</Err>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
+            {priorityInfo(idea.priority) && <Chip color={priorityInfo(idea.priority).color} bg={priorityInfo(idea.priority).bg}>⚑ Prioridad {priorityInfo(idea.priority).label.toLowerCase()}</Chip>}
             <Chip>{t.emoji} {t.label}</Chip>
             <Chip color="#555" bg="#F4F4F5">{{ nueva: "Nueva", evaluacion: "En evaluación", enviada: "En Devs", descartada: "Descartada" }[idea.status]}</Chip>
             {ds.column === "hecha" && <Chip color="#16A34A" bg="#EDFAF3">✓ Hecha</Chip>}
@@ -472,6 +485,10 @@ function IdeaDetail({ sb, idea, images, votes, me, nameOf, task, canTriage, canD
       {canTriage && (
         <div style={{ background: "#F7F7F8", borderRadius: 10, padding: "10px 12px", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 12, fontWeight: 600, color: "#555" }}>Producto y Devs</span>
+          <select className="spicy-select" aria-label="Prioridad de la idea" value={idea.priority || ""} onChange={(e) => onSetPriority(e.target.value)}>
+            <option value="">Sin prioridad</option>
+            {IDEA_PRIORITIES.map((p) => <option key={p.key} value={p.key}>⚑ Prioridad {p.label.toLowerCase()}</option>)}
+          </select>
           {idea.status !== "enviada" ? (
             <>
               <select className="spicy-select" aria-label="Estado de la idea" value={idea.status} onChange={(e) => onSetStatus(e.target.value)}>

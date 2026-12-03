@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { displayStatus, validateIdea, validateImage, safeFileName, voteCount, hasVoted, sortIdeas, canEditIdea, buildDevTask, typeInfo, IMAGES_MAX, IMAGE_MAX_BYTES } from "./ideasLogic.js";
+import { displayStatus, validateIdea, validateImage, safeFileName, voteCount, hasVoted, sortIdeas, canEditIdea, buildDevTask, typeInfo, IDEA_PRIORITIES, priorityInfo, priorityRank, IMAGES_MAX, IMAGE_MAX_BYTES } from "./ideasLogic.js";
 
 describe("displayStatus", () => {
   it("las ideas no enviadas se ven en su columna", () => {
@@ -89,4 +89,32 @@ describe("permisos del autor y tarea de dev", () => {
     expect(d.startsWith("— Viene")).toBe(true);
   });
   it("tipo desconocido no rompe", () => { expect(typeInfo("rara").label).toBe("rara"); });
+});
+
+describe("prioridad de las ideas", () => {
+  it("priorityInfo y priorityRank: alta, media, baja y al final las sin prioridad", () => {
+    expect(IDEA_PRIORITIES.map((p) => p.key)).toEqual(["alta", "media", "baja"]);
+    expect(priorityInfo("alta").label).toBe("Alta");
+    expect(priorityInfo(null)).toBeNull();
+    expect(priorityInfo("rarísima")).toBeNull();
+    expect(["baja", null, "alta", "media"].map(priorityRank)).toEqual([2, 3, 0, 1]);
+  });
+  it("sortIdeas: primero la prioridad, después los votos y después las más nuevas", () => {
+    const ideas = [
+      { id: "sin-votada", created_at: "2026-11-01T00:00:00Z" },
+      { id: "baja", priority: "baja", created_at: "2026-11-02T00:00:00Z" },
+      { id: "alta-vieja", priority: "alta", created_at: "2026-11-01T00:00:00Z" },
+      { id: "alta-nueva", priority: "alta", created_at: "2026-11-05T00:00:00Z" },
+      { id: "media", priority: "media", created_at: "2026-11-03T00:00:00Z" },
+    ];
+    const votes = [{ idea_id: "sin-votada", user_id: "u1" }, { idea_id: "sin-votada", user_id: "u2" }, { idea_id: "sin-votada", user_id: "u3" }, { idea_id: "baja", user_id: "u1" }];
+    expect(sortIdeas(ideas, votes).map((i) => i.id)).toEqual(["alta-nueva", "alta-vieja", "media", "baja", "sin-votada"]);
+    const conVotos = [...votes, { idea_id: "alta-vieja", user_id: "u1" }];
+    expect(sortIdeas(ideas, conVotos).map((i) => i.id).slice(0, 2)).toEqual(["alta-vieja", "alta-nueva"]);
+  });
+  it("buildDevTask suma la prioridad solo si la idea la tiene", () => {
+    const base = { title: "X", type: "mejora", author_email: "a@b.c", created_at: "2026-11-20T10:00:00Z" };
+    expect(buildDevTask({ ...base, priority: "alta" }).description).toContain("Prioridad: Alta");
+    expect(buildDevTask(base).description).not.toContain("Prioridad");
+  });
 });

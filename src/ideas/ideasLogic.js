@@ -17,6 +17,16 @@ export const IDEA_COLUMNS = [
 // Estados que puede poner a mano quien ordena las ideas (los otros dos salen de enviar a Devs y de la tarea de dev).
 export const MANUAL_STATUSES = ["nueva", "evaluacion", "descartada"];
 
+// Prioridad de la idea: la pone quien ordena las ideas (admin, dev, editor). Sin prioridad = todavía no se evaluó.
+export const IDEA_PRIORITIES = [
+  { key: "alta", label: "Alta", color: "#C42F2F", bg: "#FEF0F0" },
+  { key: "media", label: "Media", color: "#8A6100", bg: "#FEF6DA" },
+  { key: "baja", label: "Baja", color: "#555", bg: "#F4F4F5" },
+];
+export const priorityInfo = (k) => IDEA_PRIORITIES.find((p) => p.key === k) || null;
+// Orden de la prioridad: alta (0), media, baja y al final las que no tienen.
+export const priorityRank = (k) => { const i = IDEA_PRIORITIES.findIndex((p) => p.key === k); return i < 0 ? IDEA_PRIORITIES.length : i; };
+
 export const typeInfo = (k) => IDEA_TYPES.find((t) => t.key === k) || { key: k, label: k || "—", emoji: "•" };
 
 export const TITLE_MIN = 3, TITLE_MAX = 120, DESC_MAX = 4000, REQ_MAX = 120;
@@ -63,9 +73,9 @@ export const safeFileName = (name) => String(name || "archivo").normalize("NFD")
 export const voteCount = (votes, ideaId) => (votes || []).filter((v) => v.idea_id === ideaId).length;
 export const hasVoted = (votes, ideaId, userId) => !!userId && (votes || []).some((v) => v.idea_id === ideaId && v.user_id === userId);
 
-// Más votadas primero; a igual cantidad, las más nuevas.
+// Primero las de mayor prioridad; a igual prioridad, las más votadas; y a igual cantidad de votos, las más nuevas.
 export function sortIdeas(ideas, votes) {
-  return [...ideas].sort((a, b) => voteCount(votes, b.id) - voteCount(votes, a.id) || String(b.created_at).localeCompare(String(a.created_at)));
+  return [...ideas].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || voteCount(votes, b.id) - voteCount(votes, a.id) || String(b.created_at).localeCompare(String(a.created_at)));
 }
 
 // El autor edita o borra la suya solo mientras esté en 'nueva' (lo hace cumplir también la base).
@@ -78,6 +88,7 @@ export function buildDevTask(idea, { votes = 0, images = 0 } = {}) {
   if (idea.description) lines.push(idea.description.trim(), "");
   lines.push(`— Viene de "Ideas y feedback"`);
   lines.push(`Tipo: ${typeInfo(idea.type).label}`);
+  if (priorityInfo(idea.priority)) lines.push(`Prioridad: ${priorityInfo(idea.priority).label}`);
   lines.push(`Cargada por: ${String(idea.author_email || "").split("@")[0] || "—"} el ${fmt(idea.created_at)}`);
   if (idea.requested_by) lines.push(`Pedida por: ${idea.requested_by}`);
   if (votes > 0) lines.push(`Votos: ${votes}`);
