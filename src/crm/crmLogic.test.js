@@ -90,10 +90,13 @@ describe("frenados (rot)", () => {
     expect(crm.rotLevel({ stage: "lead", stageSince: "2026-11-05" })).toBe("red"); // 5 >= 5
     expect(crm.rotLevel({ stage: "won", stageSince: "2026-01-01" })).toBe("");
   });
-  it("acción vencida solo en deals abiertos", () => {
+  it("acción vencida: también en un deal perdido (igual que la lista de Tareas)", () => {
     expect(crm.overdue(crm.dealById("a"))).toBe(true);
     expect(crm.overdue(crm.dealById("c"))).toBe(false);
-    expect(crm.overdue(crm.dealById("l1"))).toBe(false);
+    expect(crm.overdue(crm.dealById("l1"))).toBe(false); // su próxima acción es del 20/11: todavía no venció
+    const c2 = make((S) => { S.deals.find((d) => d.id === "l1").proximaFecha = "2026-11-02"; });
+    expect(c2.overdue(c2.dealById("l1"))).toBe(true);
+    expect(c2.dueCounts().v).toBe(crm.dueCounts().v + 1); // el contador de Tareas coincide
   });
 });
 

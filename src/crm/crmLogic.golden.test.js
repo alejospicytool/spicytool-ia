@@ -64,7 +64,8 @@ describe.skipIf(!has)("CRM: coincide con el HTML original (datos reales, 10/11/2
     const by = (id) => S.deals.filter((d) => d.stage === id).length;
     expect(["lead", "demo_ag", "prop", "nego", "won", "noshow", "lost"].map(by)).toEqual([9, 4, 6, 0, 8, 0, 2]);
     // Antes 5. Desde la versión del 10/11 del artefacto, "vencido" mira la próxima acción O la tarea pendiente más cercana del deal.
-    expect(S.deals.filter(crm.overdue)).toHaveLength(12);
+    // 3/12/2026: pasó de 12 a 15 porque ahora cuenta en cualquier etapa (3 clientes ganados con tareas vencidas), igual que la lista de Tareas y el Inicio.
+    expect(S.deals.filter(crm.overdue)).toHaveLength(15);
     expect(S.deals.filter((d) => crm.isOpen(d) && !d.proxima)).toHaveLength(2);
     expect(S.deals.filter((d) => crm.rotLevel(d) === "red")).toHaveLength(13);
   });

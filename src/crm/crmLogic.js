@@ -70,7 +70,8 @@ export function createCrm(S, opts = {}) {
     const l = f === today ? "Hoy" : f === isoPlus(1) ? "Mañana" : DIA[new Date(f + "T12:00:00").getDay()] + " " + fmtDate(f);
     return l + (hr ? " " + hr : "");
   };
-  const overdue = (d) => { if (!isOpen(d)) return false; const n = nextItem(d).first; return !!(n && n.fecha && n.fecha < today); };
+  // Vencida: la próxima acción o la tarea pendiente más cercana ya pasó de fecha. Cuenta en cualquier etapa (también Lost), igual que la lista de Tareas y el Inicio.
+  const overdue = (d) => { if (!stageById(d.stage)) return false; const n = nextItem(d).first; return !!(n && n.fecha && n.fecha < today); };
   const dealKey = (d) => { const n = nextItem(d).first; return n ? (n.fecha || "9998") + (n.hora || "") : "9999"; };
   const hasPromo = (d) => { const pm = +d.promoMeses || 0, pp = +d.promoMrr || 0; return pm > 0 && pp >= 0 && pp < (+d.mrr || 0); };
   const promoTxt = (d) => (+d.promoMrr > 0 ? money(d.promoMrr) : "Gratis");
