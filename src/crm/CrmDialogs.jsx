@@ -6,6 +6,7 @@ import { rpSlides, rpStandalone, RP_CSS, RP_VARS } from "./crmPresentation.js";
 import { Overlay, DlgHead, Field, WA_ICON, copyText } from "./crmUi.jsx";
 import { formatTimeBA } from "../timeTracking.js";
 import DealFiles from "./CrmFiles.jsx";
+import DealComments from "./CrmComments.jsx";
 import { deleteAllDealFiles } from "./crmFiles.js";
 
 const Sel = ({ value, onChange, options, blank, name }) => (
@@ -24,6 +25,7 @@ export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClos
   const c = crm.S.config;
   const editing = useMemo(() => (id ? A.cloneState(crm.dealById(id)) : A.blankDeal(crm, stage, preset)), []); // eslint-disable-line react-hooks/exhaustive-deps
   const isNew = !id;
+  const ro = !isNew && crm.isReadOnly(id); // lo ve porque lo mencionaron en un comentario: lo mira y comenta, no lo edita
   const d0 = editing;
   const [f, setF] = useState(() => ({
     empresa: d0.empresa || "", contacto: d0.contacto || "", telefono: d0.telefono || "", stage: d0.stage, vendedor: d0.vendedor || "", mrr: d0.mrr ?? 0, plan: d0.plan || "Mensual", cierre: d0.cierre || "",
@@ -51,6 +53,7 @@ export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClos
 
   function submit(e) {
     e.preventDefault();
+    if (ro) return;
     const res = commit((crmN) => A.saveDeal(crmN, editing, { ...f, calOn: d0.calOn !== false, calif: isNew ? null : f.calif }));
     if (res && res.error) { setErr(res.error); return; }
     onClose();
@@ -85,11 +88,12 @@ export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClos
       <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
         <DlgHead title={isNew ? "Nuevo deal" : d0.empresa} onClose={onClose} />
         <div className="crm-dlg-b">
+          <fieldset disabled={ro} className="crm-fs">
           <Field label="Empresa"><input className="spicy-input" autoFocus={isNew} value={f.empresa} onChange={(e) => set("empresa", e.target.value)} /></Field>
           <Field label="Contacto"><input className="spicy-input" value={f.contacto} onChange={(e) => set("contacto", e.target.value)} /></Field>
           <Field label="WhatsApp del contacto"><input className="spicy-input" type="tel" inputMode="tel" placeholder="+54 9 341 555 1234" value={f.telefono} onChange={(e) => set("telefono", e.target.value)} /></Field>
           <div className="crm-f" style={{ justifyContent: "flex-end" }}>
-            <a className="crm-btn" target="_blank" rel="noopener" href={waHref || "#"} aria-disabled={!waHref} onClick={(e) => { if (!waHref) e.preventDefault(); else if (!isNew) commit((crmN) => { const lv = crmN.dealById(id); if (lv) A.logH(crmN, lv, "WhatsApp: " + (f.proxima || "mensaje general")); }); }} style={{ display: "inline-flex", gap: 6, alignItems: "center", justifyContent: "center", textDecoration: "none", opacity: waHref ? 1 : 0.5 }}><span className="crm-wa" style={{ width: 16 }}>{WA_ICON}</span>Abrir WhatsApp</a>
+            <a className="crm-btn" target="_blank" rel="noopener" href={waHref || "#"} aria-disabled={!waHref} onClick={(e) => { if (!waHref) e.preventDefault(); else if (!isNew && !ro) commit((crmN) => { const lv = crmN.dealById(id); if (lv) A.logH(crmN, lv, "WhatsApp: " + (f.proxima || "mensaje general")); }); }} style={{ display: "inline-flex", gap: 6, alignItems: "center", justifyContent: "center", textDecoration: "none", opacity: waHref ? 1 : 0.5 }}><span className="crm-wa" style={{ width: 16 }}>{WA_ICON}</span>Abrir WhatsApp</a>
           </div>
           <Field label="Etapa"><Sel value={f.stage} onChange={(v) => set("stage", v)} options={c.stages.map((s) => [s.id, s.name + (s.kind === "open" ? " (" + s.prob + "%)" : "")])} /></Field>
           <Field label="Vendedor"><Sel value={f.vendedor} onChange={(v) => set("vendedor", v)} options={crm.sellersOrdered()} blank="Sin asignar" /></Field>
@@ -174,7 +178,9 @@ export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClos
           )}
 
           <Field label="Notas" full><textarea className="spicy-input" rows={3} value={f.notas} onChange={(e) => set("notas", e.target.value)} /></Field>
-          {!isNew && <DealFiles sb={sb} dealId={id} me={me} canDelete={!restricted} />}
+          </fieldset>
+          {!isNew && <DealComments sb={sb} dealId={id} me={me} isAdmin={!!me && me.role === "admin"} readOnlyNote={ro} />}
+          {!isNew && !ro && <DealFiles sb={sb} dealId={id} me={me} canDelete={!restricted} />}
           {!isNew && (
             <details className="crm-hist full"><summary style={{ cursor: "pointer", fontSize: 12.5, fontWeight: 600, color: "#555" }}>Historial ({hist.length})</summary>
               {hist.length ? <ol>{hist.map((x, i) => <li key={i}><time>{stamp(crm, x.t)}</time>{x.x}</li>)}</ol> : <p className="crm-note" style={{ margin: "6px 0 0" }}>Todavía no hay movimientos. Desde ahora se registran solos.</p>}
@@ -183,9 +189,9 @@ export function DealDialog({ crm, id, stage, preset, prefill, focusCalif, onClos
           {err && <p className="crm-err full">{err}</p>}
         </div>
         <div className="crm-dlg-f">
-          {!isNew && !restricted && <button type="button" className="crm-btn danger" onClick={remove}>{armed ? "Confirmar eliminación" : "Eliminar deal"}</button>}
-          <button type="button" className="crm-btn" onClick={onClose}>Cancelar</button>
-          <button type="submit" className="crm-btn primary">{isNew ? "Crear deal" : "Guardar deal"}</button>
+          {!isNew && !restricted && !ro && <button type="button" className="crm-btn danger" onClick={remove}>{armed ? "Confirmar eliminación" : "Eliminar deal"}</button>}
+          <button type="button" className="crm-btn" onClick={onClose}>{ro ? "Cerrar" : "Cancelar"}</button>
+          {!ro && <button type="submit" className="crm-btn primary">{isNew ? "Crear deal" : "Guardar deal"}</button>}
         </div>
       </form>
     </Overlay>

@@ -74,6 +74,9 @@ export function makeCalendarStore({ serviceKey, url = SUPABASE_URL, fetchImpl = 
     async listPlansToNotify() { return (await rest("GET", "rev_plans?select=price_id,name,created_at&category=eq.sin_clasificar&notified_at=is.null&limit=100")) || []; },
     markPlansNotified: (ids) => ids.length ? rest("PATCH", `rev_plans?price_id=in.(${ids.map(enc).join(",")})`, { body: { notified_at: new Date().toISOString() }, prefer: "return=minimal" }) : null,
     async listLiveSubs() { return (await rest("GET", "rev_subscriptions?select=id,customer_key,status,currency,items&status=in.(active,past_due,trialing)&limit=3000")) || []; },
+    // Comentarios del CRM con menciones (crm_deal_comments) tocados desde `sinceISO` (nuevos o editados), y los nombres de sus negocios.
+    async listRecentMentions(sinceISO) { return (await rest("GET", `crm_deal_comments?select=id,deal_id,author_id,author_name,author_email,body,mentions,created_at&mentions=not.eq.%7B%7D&updated_at=gte.${enc(sinceISO)}&order=updated_at.asc&limit=300`)) || []; },
+    async listDealNames(ids) { if (!ids.length) return []; return (await rest("GET", `crm_deals?select=id,empresa:data->>empresa&id=in.(${ids.map(enc).join(",")})`)) || []; },
     async listAdminIds() { return ((await rest("GET", "user_roles?select=user_id&role=eq.admin")) || []).map((r) => r.user_id); },
     async listPeople() { return (await rest("GET", "user_roles?select=user_id,email,first_name")) || []; },
   };

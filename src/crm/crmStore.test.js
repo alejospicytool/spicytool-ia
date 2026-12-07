@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { diffState, isEmptyDiff, persist, loadAll } from "./crmStore.js";
+import { diffState, isEmptyDiff, persist, loadAll, touchesReadOnly } from "./crmStore.js";
 
 const S0 = () => ({ config: { a: 1, b: { x: 1, y: 2 } }, deals: [{ id: "d1", n: 1 }, { id: "d2", n: 2 }], tasks: [{ id: "t1", n: 1 }] });
 
@@ -88,11 +88,17 @@ describe("persist", () => {
 describe("loadAll", () => {
   it("arma el estado y el mapa de versiones", async () => {
     const mkQ = (res) => { const q = { select: () => q, eq: () => q, order: () => q, maybeSingle: () => Promise.resolve(res), then: (a, b) => Promise.resolve(res).then(a, b) }; return q; };
-    const sb = { rpc: (fn) => { expect(fn).toBe("crm_config_for_me"); return Promise.resolve({ data: [{ data: { a: 1 }, version: 4 }], error: null }); }, from: (t) => { expect(t).not.toBe("crm_config"); return mkQ({ data: [{ id: "x", data: { id: "x" }, version: 2 }], error: null }); } };
+    const sb = { rpc: (fn) => { if (fn === "crm_deals_readonly") return Promise.resolve({ data: ["x"], error: null }); expect(fn).toBe("crm_config_for_me"); return Promise.resolve({ data: [{ data: { a: 1 }, version: 4 }], error: null }); }, from: (t) => { expect(t).not.toBe("crm_config"); return mkQ({ data: [{ id: "x", data: { id: "x" }, version: 2 }], error: null }); } };
     const r = await loadAll(sb);
     expect(r.state.config).toEqual({ a: 1 });
     expect(r.state.deals).toEqual([{ id: "x" }]);
     expect(r.versions).toEqual({ config: 4, deals: { x: 2 }, tasks: { x: 2 } });
+    expect(r.readOnly).toEqual(["x"]);
+  });
+  it("si falla la consulta de solo lectura no se corta la carga", async () => {
+    const q = { select: () => q, order: () => q, then: (a, b) => Promise.resolve({ data: [], error: null }).then(a, b) };
+    const r = await loadAll({ rpc: (fn) => Promise.resolve(fn === "crm_deals_readonly" ? { data: null, error: new Error("no existe") } : { data: [{ data: { a: 1 }, version: 1 }], error: null }), from: () => q });
+    expect(r.readOnly).toEqual([]);
   });
   it("sin configuración todavía: config null y versión 0", async () => {
     const q = { select: () => q, order: () => q, then: (a, b) => Promise.resolve({ data: [], error: null }).then(a, b) };
@@ -102,5 +108,18 @@ describe("loadAll", () => {
   it("si falla la función de config, falla la carga", async () => {
     const q = { select: () => q, order: () => q, then: (a, b) => Promise.resolve({ data: [], error: null }).then(a, b) };
     await expect(loadAll({ rpc: () => Promise.resolve({ data: null, error: new Error("sin permiso") }), from: () => q })).rejects.toThrow("sin permiso");
+  });
+});
+
+describe("touchesReadOnly", () => {
+  const diff = (o) => ({ config: null, dealsUpsert: [], dealsDelete: [], tasksUpsert: [], tasksDelete: [], ...o });
+  it("detecta un cambio o borrado de un negocio de solo lectura", () => {
+    const ro = new Set(["d9"]);
+    expect(touchesReadOnly(diff({ dealsUpsert: [{ id: "d1" }, { id: "d9" }] }), ro)).toBe("d9");
+    expect(touchesReadOnly(diff({ dealsDelete: ["d9"] }), ro)).toBe("d9");
+  });
+  it("cambios en otros negocios, tareas o sin solo lectura pasan", () => {
+    expect(touchesReadOnly(diff({ dealsUpsert: [{ id: "d1" }], tasksUpsert: [{ id: "d9" }] }), new Set(["d9"]))).toBeNull();
+    expect(touchesReadOnly(diff({ dealsUpsert: [{ id: "d9" }] }), new Set())).toBeNull();
   });
 });

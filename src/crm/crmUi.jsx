@@ -133,6 +133,7 @@ export const CRM_CSS = `
 .crm-dlg-h{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line)}.crm-dlg-h h2{font-size:16px;font-weight:700;margin:0}
 .crm-dlg-b{padding:16px 20px;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .crm-dlg-b .full{grid-column:1/-1}
+.crm-fs{display:contents;border:0;margin:0;padding:0;min-width:0}
 .crm-dlg-f{display:flex;gap:8px;justify-content:flex-end;padding:12px 20px;border-top:1px solid var(--line)}
 .crm-dlg-f .danger{margin-right:auto}
 .crm-err{font-size:12.5px;color:var(--red);background:#FEF0F0;border-radius:8px;padding:8px 10px;margin:0}

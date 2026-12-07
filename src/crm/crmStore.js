@@ -18,15 +18,22 @@ export function diffState(prev, next) {
   }
   return out;
 }
+// Si el cambio toca algún negocio de solo lectura devuelve su id (no se guarda: la base lo rechazaría y quedaría en conflicto).
+export const touchesReadOnly = (diff, readOnly) => {
+  if (!readOnly || !readOnly.size) return null;
+  const hit = [...diff.dealsUpsert.map((x) => x.id), ...diff.dealsDelete].find((id) => readOnly.has(id));
+  return hit || null;
+};
 export const isEmptyDiff = (d) => !d.config && !d.dealsUpsert.length && !d.dealsDelete.length && !d.tasksUpsert.length && !d.tasksDelete.length;
 
 // La configuración se lee por crm_config_for_me(): igual para todos, salvo un vendedor, a quien la base le saca los números del equipo (MRR real, meta, churn)
 // y le deja como única opción de vendedor su propio nombre (supabase_crm_rol_vendedor.sql). Los negocios y tareas ya vienen filtrados por la base.
 export async function loadAll(sb) {
-  const [c, d, t] = await Promise.all([
+  const [c, d, t, ro] = await Promise.all([
     sb.rpc("crm_config_for_me"),
     sb.from("crm_deals").select("id,data,version").order("created_at"),
     sb.from("crm_tasks").select("id,data,version").order("created_at"),
+    sb.rpc("crm_deals_readonly"), // negocios que veo solo porque me mencionaron en un comentario (no los puedo editar)
   ]);
   const error = c.error || d.error || t.error;
   if (error) throw error;
@@ -34,7 +41,9 @@ export async function loadAll(sb) {
   const versions = { config: cfg ? cfg.version : 0, deals: {}, tasks: {} };
   (d.data || []).forEach((r) => { versions.deals[r.id] = r.version; });
   (t.data || []).forEach((r) => { versions.tasks[r.id] = r.version; });
-  return { state: { config: cfg ? cfg.data : null, deals: (d.data || []).map((r) => r.data), tasks: (t.data || []).map((r) => r.data) }, versions };
+  // Si la consulta de solo lectura falla no se corta la carga: simplemente no se marca ninguno (la base igual impide editar lo ajeno).
+  const readOnly = ro.error || !Array.isArray(ro.data) ? [] : ro.data.map((x) => (x && typeof x === "object" ? Object.values(x)[0] : x));
+  return { state: { config: cfg ? cfg.data : null, deals: (d.data || []).map((r) => r.data), tasks: (t.data || []).map((r) => r.data) }, versions, readOnly };
 }
 
 // Guarda un diff. Devuelve { versions } o { conflict: true } (hay que recargar).

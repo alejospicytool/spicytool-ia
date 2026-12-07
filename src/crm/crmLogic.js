@@ -50,6 +50,9 @@ export function createCrm(S, opts = {}) {
   const sellersOrdered = () => { const l = (S.config && S.config.sellers) || []; return mySeller && l.includes(mySeller) ? [mySeller, ...l.filter((x) => x !== mySeller)] : l; };
   const tasks = () => S.tasks || [];
   const dealById = (id) => S.deals.find((d) => d.id === id);
+  // Negocios que la persona ve solo porque la mencionaron en un comentario: se pueden mirar y comentar, no editar.
+  const readOnlySet = opts.readOnly instanceof Set ? opts.readOnly : new Set(opts.readOnly || []);
+  const isReadOnly = (id) => readOnlySet.has(id);
 
   const stageById = (id) => cfg().stages.find((s) => s.id === id);
   const tagById = (id) => cfg().tags.find((t) => t.id === id);
@@ -422,7 +425,7 @@ export function createCrm(S, opts = {}) {
   const pasteTagIds = (names) => (names || []).map((n) => { const t = cfg().tags.find((x) => x.name.toLowerCase() === String(n).toLowerCase()); return t ? t.id : null; }).filter(Boolean);
 
   return {
-    S, now, today, curMonth, iso, isoPlus, dealById, tasks, stageById, tagById, prob, weighted, isOpen, overdue, nextItem, fmtWhen, dealKey, hasPromo, promoTxt, daysIn, rotLevel,
+    S, now, today, curMonth, iso, isoPlus, dealById, isReadOnly, tasks, stageById, tagById, prob, weighted, isOpen, overdue, nextItem, fmtWhen, dealKey, hasPromo, promoTxt, daysIn, rotLevel,
     priceAt, isClient, isActiveClient, estLabel, renewal, nextMilestone, lastContact, califScore, califFilled, califTxt, califState,
     fmtStampDate, fillTpl, waMsg, waCustom, waLink, forecastRows, chartSvg, groupBy, forecastData, convStats, kindOf, taskItems, dueCounts, fmtDay, nextDays,
     mySeller, sellersOrdered, taskGroups, hoyData, clientsData, weeklyText, aiData, dealAiInfo, pasteContext, pasteMatch, pasteTagIds,

@@ -39,6 +39,8 @@ import {
 import { useCobrosRechazados } from "./inicio/useCobrosRechazados.js";
 import { useAvisosMetricas } from "./inicio/useAvisosMetricas.js";
 import { useCrmItems } from "./inicio/useCrmItems.js";
+import { useMenciones } from "./inicio/useMenciones.js";
+import MencionesCard from "./inicio/MencionesCard.jsx";
 import { agendaTareas, agendaOnboarding, agendaCrm, agendaBloqueantes, buildAgenda, agendaResumen, saludoNombre, tilesInicio } from "./inicio/inicioLogic.js";
 import { meFirstById, meFirstName, myNameIn } from "./meFirst.js";
 import { askConfirm } from "./confirmStore.js";
@@ -2338,6 +2340,7 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
   const hoyD = new Date();
   const pasosMios = canSeeOperaciones ? pasosParaHacer(onboarding, hoyD, r=>esMio(r, me)) : [];
   const crmItems = useCrmItems(sb, me, canSeeCrm);
+  const menciones = useMenciones(sb, meId, canSeeCrm);
   const cobros = useCobrosRechazados(sb, canSeeMetrics);
   const avisosMetricas = useAvisosMetricas(sb, canSeeMetrics);
   const agenda = buildAgenda({
@@ -2375,6 +2378,8 @@ function InicioView({ myOpenTickets, myOpenDevTasks, myOpenTasks, ticketHistory,
     <>
       <InicioHeader nombre={saludoNombre(me, currentUserEmail)} tiles={tiles} frase={(canSeeOperaciones||canSeeCrm) ? agendaResumen(agenda) : ""} onTile={irA}/>
       {newCount>0 && <div style={{ fontSize:13,color:"#666",marginBottom:14 }}>🔴 {newCount} cosa{newCount===1?"":"s"} con novedades desde tu última visita (marcadas con un punto rojo).</div>}
+
+      {canSeeCrm && <MencionesCard items={menciones.items} onOpen={m=>onOpenItem({ open:{ type:"crm", id:m.dealId } })} onMarcarVistas={menciones.marcarVistas}/>}
 
       {(canSeeOperaciones||canSeeCrm) && <HoyCard agenda={agenda} equipoOnboarding={equipoOnb} onOpen={onOpenItem}/>}
 

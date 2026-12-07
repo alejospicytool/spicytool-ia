@@ -39,6 +39,13 @@ export function messageForPlan(p, appUrl) {
   return { title: "⚠️ Precio nuevo sin clasificar", body: `${p.name} · ${p.customers} ${p.customers === 1 ? "cliente" : "clientes"} · ${money} · no suma al MRR hasta que lo clasifiques`, url: `${String(appUrl).replace(/\/+$/, "")}/?planes=1`, tag: "plan-" + p.priceId };
 }
 
+// Qué dice el aviso de UNA mención en un comentario del CRM. c = { author_name, author_email, body, deal_id }; deal = nombre del negocio.
+export function messageForMention(c, deal, appUrl, userId) {
+  const who = String(c.author_name || "").trim() || String(c.author_email || "").split("@")[0] || "Alguien";
+  const text = String(c.body || "").replace(/\s+/g, " ").trim();
+  return { title: `${who} te mencionó${deal ? " en " + deal : ""}`, body: text.length > 140 ? text.slice(0, 137) + "…" : text, url: `${String(appUrl).replace(/\/+$/, "")}/?crm=${encodeURIComponent(c.deal_id)}`, tag: "mencion-" + c.id + "-" + userId };
+}
+
 export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.wearespicy.net", now = () => Date.now(), log = console.error } = {}) {
   const configured = !!(store && store.configured && webpush && webpush.configured);
   let running = null;
@@ -120,6 +127,38 @@ export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.
     return out;
   }
 
+  // Menciones nuevas en comentarios del CRM (@nombre): aviso a cada persona mencionada, una sola vez por comentario y persona (se anota antes de mandar).
+  // No se avisa al autor de lo que se mencionó a sí mismo. Un comentario editado que suma a alguien le avisa solo a esa persona nueva.
+  async function runMentions() {
+    const out = { menciones: 0, sent: 0, failed: 0, removed: 0 };
+    if (!store.listRecentMentions) return out;
+    const recent = await store.listRecentMentions(new Date(now() - WINDOW_MS).toISOString());
+    const pairs = [];
+    for (const c of recent) for (const u of new Set(c.mentions || [])) if (u && u !== c.author_id) pairs.push({ c, u, key: `mencion-${c.id}-${u}` });
+    if (!pairs.length) return out;
+    const done = new Set(await store.listPushSent(pairs.map((p) => p.key)));
+    const fresh = pairs.filter((p) => !done.has(p.key));
+    if (!fresh.length) return out;
+    await store.markPushSent(fresh.map((p) => p.key));
+    out.menciones = fresh.length;
+    const subsOf = {};
+    for (const s of await store.listSubscriptions([...new Set(fresh.map((p) => p.u))])) (subsOf[s.user_id] ||= []).push(s);
+    const byUser = {};
+    for (const p of fresh) if (subsOf[p.u]) (byUser[p.u] ||= []).push(p);
+    const users = Object.keys(byUser);
+    if (!users.length) return out;
+    const names = {};
+    try { for (const r of await store.listDealNames([...new Set(users.flatMap((u) => byUser[u]).map((p) => p.c.deal_id))])) names[r.id] = r.empresa; } catch (e) { log("Push (negocios):", e && e.message); }
+    for (const u of users) {
+      const list = byUser[u];
+      const msgs = list.length > MAX_INDIVIDUAL
+        ? [{ title: `Te mencionaron ${list.length} veces en el CRM`, body: "Abrí el backoffice para verlas.", url: String(appUrl).replace(/\/+$/, "") + "/", tag: "mencion-resumen" }]
+        : list.map((p) => messageForMention(p.c, names[p.c.deal_id], appUrl, u));
+      await deliver(msgs, subsOf[u], out);
+    }
+    return out;
+  }
+
   async function runOnce() {
     const out = { assignments: 0, sent: 0, failed: 0, removed: 0 };
     const recent = await store.listRecentAssignments(new Date(now() - WINDOW_MS).toISOString());
@@ -166,7 +205,9 @@ export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.
       try { c = await runFailures(); } catch (e) { log("Push (cobros rechazados):", e && e.message); } // un fallo acá no frena los avisos de asignaciones
       let p = { planes: 0, sent: 0, failed: 0, removed: 0 };
       try { p = await runPlanes(); } catch (e) { log("Push (precios sin clasificar):", e && e.message); }
-      return { ...a, sent: a.sent + c.sent + p.sent, failed: a.failed + c.failed + p.failed, removed: a.removed + c.removed + p.removed, cobros: c.cobros, planes: p.planes };
+      let m = { menciones: 0, sent: 0, failed: 0, removed: 0 };
+      try { m = await runMentions(); } catch (e) { log("Push (menciones):", e && e.message); }
+      return { ...a, sent: a.sent + c.sent + p.sent + m.sent, failed: a.failed + c.failed + p.failed + m.failed, removed: a.removed + c.removed + p.removed + m.removed, cobros: c.cobros, planes: p.planes, menciones: m.menciones };
     })().finally(() => { running = null; });
     return running;
   }

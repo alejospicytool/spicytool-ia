@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createCrm } from "./crmLogic.js";
 import * as A from "./crmActions.js";
-import { diffState, isEmptyDiff, loadAll, persist } from "./crmStore.js";
+import { diffState, isEmptyDiff, loadAll, persist, touchesReadOnly } from "./crmStore.js";
 import { CrmStyles } from "./crmUi.jsx";
 import { HoyView, PipelineView, TasksView, ClientsView, ForecastView, ConfigView } from "./CrmViews.jsx";
 import { MetricsView } from "./CrmMetrics.jsx";
@@ -25,12 +25,14 @@ function useCrmData(sb, onToast, me) {
   const [status, setStatus] = useState("loading");
   const [loadError, setLoadError] = useState("");
   const [saveState, setSaveState] = useState("saved");
-  const ref = useRef({ S: null, versions: null, queue: Promise.resolve(), pending: 0, epoch: 0 });
+  const [readOnly, setReadOnly] = useState(() => new Set());
+  const ref = useRef({ S: null, versions: null, readOnly: new Set(), queue: Promise.resolve(), pending: 0, epoch: 0 });
 
   const load = useCallback(async () => {
     try {
-      const { state, versions } = await loadAll(sb);
+      const { state, versions, readOnly: ro } = await loadAll(sb);
       ref.current.S = state; ref.current.versions = versions;
+      const roSet = new Set(ro); ref.current.readOnly = roSet; setReadOnly(roSet);
       setS(state);
       setStatus(state.config ? "ready" : "empty");
     } catch (e) { setLoadError(e.message || String(e)); setStatus("error"); }
@@ -57,6 +59,7 @@ function useCrmData(sb, onToast, me) {
     const res = fn(createCrm(next, { now: new Date(), me }));
     if (res && res.error) return res;
     const diff = diffState(cur.S, next);
+    if (touchesReadOnly(diff, cur.readOnly)) { onToast("Ese negocio es de solo lectura: te mencionaron, pero no es tuyo"); return { error: "Ese negocio es de solo lectura." }; }
     cur.S = next; setS(next);
     if (!isEmptyDiff(diff)) {
       cur.pending++; setSaveState("saving");
@@ -73,7 +76,7 @@ function useCrmData(sb, onToast, me) {
     return res;
   }, [sb, load, onToast, me]);
 
-  return { S, status, loadError, saveState, commit };
+  return { S, status, loadError, saveState, commit, readOnly };
 }
 
 // me: { email, first_name } de la persona logueada. Si es uno de los vendedores del CRM, Hoy, Tareas y Pipeline se abren filtrados por sus cosas
@@ -84,13 +87,13 @@ export default function CrmApp({ sb, me = null, restricted = false, openId = nul
   const [toastMsg, setToastMsg] = useState("");
   const toastTimer = useRef(null);
   const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToastMsg(""), 2800); }, []);
-  const { S, status, loadError, saveState, commit } = useCrmData(sb, toast, me);
+  const { S, status, loadError, saveState, commit, readOnly } = useCrmData(sb, toast, me);
   const [view, setViewState] = useState(loadView);
   const setView = (patch) => setViewState((v) => { const n = { ...v, ...patch }; try { sessionStorage.setItem(VIEW_KEY, JSON.stringify(n)); } catch { /* sin storage */ } return n; });
   const setTab = (tab) => { setView({ tab }); window.scrollTo(0, 0); };
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(t); }, []);
-  const crm = useMemo(() => (S && S.config ? createCrm(S, { now, me }) : null), [S, now, me]);
+  const crm = useMemo(() => (S && S.config ? createCrm(S, { now, me, readOnly }) : null), [S, now, me, readOnly]);
   const mySeller = useMemo(() => sellerOfUser(me, S && S.config ? S.config.sellers : []), [me, S]);
   const viewEff = useMemo(() => ({ ...view, seller: effectiveSeller(view.seller, mySeller), tseller: effectiveSeller(view.tseller, mySeller), mseller: effectiveSeller(view.mseller, mySeller) }), [view, mySeller]);
   const [stack, setStack] = useState([]); // diálogos abiertos (uno encima del otro)

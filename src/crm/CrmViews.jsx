@@ -97,13 +97,14 @@ function DealCard({ crm, d, onOpen, commit, onDragStart }) {
   const cs = crm.califState(d);
   const wa = crm.waLink(d);
   return (
-    <article className={"crm-card" + (crm.overdue(d) ? " is-late" : "") + (rl ? " rot-" + rl : "")} draggable data-id={d.id} tabIndex={0} aria-label={d.empresa}
+    <article className={"crm-card" + (crm.overdue(d) ? " is-late" : "") + (rl ? " rot-" + rl : "")} draggable={!crm.isReadOnly(d.id)} data-id={d.id} tabIndex={0} aria-label={d.empresa}
       onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", d.id); onDragStart(d.id); }}
       onClick={() => onOpen(d.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(d.id); } }}>
       <div className="crm-c-top"><h3>{d.empresa}</h3><span className="crm-mrr">{crm.hasPromo(d) ? <>{crm.promoTxt(d)}<small> → {Math.round(d.mrr).toLocaleString("es-AR")}/mes</small></> : <>{money(d.mrr)}<small>/mes</small></>}</span></div>
       {crm.hasPromo(d) && <p className="crm-c-sub">Promo {d.promoMeses}{+d.promoMeses === 1 ? " mes" : " meses"}, precio normal desde {monthLabel(addMonths(d.cierre || crm.curMonth(), +d.promoMeses))}</p>}
       {sub ? <p className="crm-c-sub">{sub}{d.plan === "Anual" ? ", plan anual" : ""}</p> : d.plan === "Anual" ? <p className="crm-c-sub">Plan anual</p> : null}
       {d.partner && <p className="crm-c-via">Vía {d.partner}</p>}
+      {crm.isReadOnly(d.id) && <span className="crm-pill warn" title="Lo ves porque te mencionaron en un comentario">Solo lectura</span>}
       {cs === "calificada" && <span className={"crm-pill" + (crm.califScore(d) <= 1 ? " warn" : "")} title="Calificación de la demo">Calificación {crm.califScore(d)}/4</span>}
       {cs === "sin_calificar" && <span className="crm-pill warn" title="Cargá la calificación de la demo">Demo sin calificar</span>}
       {st.kind === "won" && <span className={"crm-pill" + ((d.estado || "activo") === "pago" ? " warn" : (d.estado || "activo") === "activo" ? " ok" : "")}>{crm.estLabel(d.estado)}</span>}

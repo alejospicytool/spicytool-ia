@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { makePushNotifier, messageFor, messageForFailure, messageForPlan, linkFor } from "./pushNotify.js";
+import { makePushNotifier, messageFor, messageForFailure, messageForPlan, messageForMention, linkFor } from "./pushNotify.js";
 
 const NOW = Date.parse("2026-11-30T18:00:00Z");
 const APP = "https://app.test";
@@ -263,5 +263,71 @@ describe("avisos de precios nuevos sin clasificar", () => {
     expect(order[0]).toBe("marca");
     const broken = planStore(); broken.listPlansToNotify = vi.fn(async () => { throw new Error("Supabase 500"); }); broken.listRecentAssignments = vi.fn(async () => [asg({ user_id: "adm" })]);
     expect(await make(broken, fakeWebpush()).run()).toMatchObject({ assignments: 1, sent: 1, planes: 0 });
+  });
+});
+
+// ── Menciones en comentarios del CRM ────────────────────────────────────────
+const cm = (o = {}) => ({ id: "cm1", deal_id: "dl1", author_id: "aut", author_name: "Hernán", author_email: "hernan@x.com", body: "mirá esto @Ale", mentions: ["ale"], created_at: "2026-11-30T17:59:00Z", ...o });
+function mentionStore({ comments = [cm()], names = { dl1: "Inmobiliaria Sol" }, subs } = {}) {
+  const s = fakeStore({ assignments: [], subs: subs || [{ endpoint: "https://fcm.googleapis.com/ale", user_id: "ale", p256dh: "p", auth: "a" }, { endpoint: "https://fcm.googleapis.com/aut", user_id: "aut", p256dh: "p", auth: "a" }] });
+  s.comments = comments;
+  s.listRecentMentions = vi.fn(async () => s.comments);
+  s.listDealNames = vi.fn(async (ids) => ids.filter((i) => names[i]).map((i) => ({ id: i, empresa: names[i] })));
+  return s;
+}
+
+describe("messageForMention", () => {
+  it("dice quién mencionó, en qué negocio, el texto y lleva al negocio", () => {
+    expect(messageForMention(cm(), "Inmobiliaria Sol", APP, "ale")).toEqual({ title: "Hernán te mencionó en Inmobiliaria Sol", body: "mirá esto @Ale", url: `${APP}/?crm=dl1`, tag: "mencion-cm1-ale" });
+  });
+  it("sin nombre usa el mail, recorta el texto largo y colapsa saltos de línea", () => {
+    const m = messageForMention(cm({ author_name: null, body: "a\n\nb " + "x".repeat(200) }), "", APP, "ale");
+    expect(m.title).toBe("hernan te mencionó");
+    expect(m.body.length).toBeLessThanOrEqual(140); expect(m.body.endsWith("…")).toBe(true); expect(m.body).not.toMatch(/\n/);
+  });
+});
+
+describe("avisos de menciones en el CRM", () => {
+  it("avisa a la persona mencionada, no al autor, y una sola vez", async () => {
+    const store = mentionStore(), wp = fakeWebpush(), n = make(store, wp);
+    expect(await n.run()).toMatchObject({ menciones: 1, sent: 1 });
+    expect(toWho(wp)).toEqual(["ale"]);
+    expect(wp.send.mock.calls[0][1]).toMatchObject({ title: "Hernán te mencionó en Inmobiliaria Sol", url: `${APP}/?crm=dl1` });
+    await n.run();
+    expect(wp.send).toHaveBeenCalledTimes(1);
+  });
+  it("si el autor se menciona a sí mismo no se avisa", async () => {
+    const wp = fakeWebpush();
+    expect(await make(mentionStore({ comments: [cm({ mentions: ["aut"] })] }), wp).run()).toMatchObject({ menciones: 0, sent: 0 });
+  });
+  it("un comentario editado que suma a otra persona avisa solo a esa", async () => {
+    const store = mentionStore({ subs: [{ endpoint: "https://fcm.googleapis.com/ale", user_id: "ale", p256dh: "p", auth: "a" }, { endpoint: "https://fcm.googleapis.com/beto", user_id: "beto", p256dh: "p", auth: "a" }] }), wp = fakeWebpush(), n = make(store, wp);
+    await n.run();
+    store.comments = [cm({ mentions: ["ale", "beto"] })];
+    await n.run();
+    expect(toWho(wp)).toEqual(["ale", "beto"]);
+  });
+  it("más de 3 de golpe → un solo aviso resumen", async () => {
+    const comments = [1, 2, 3, 4].map((i) => cm({ id: "c" + i }));
+    const wp = fakeWebpush();
+    await make(mentionStore({ comments }), wp).run();
+    expect(wp.send).toHaveBeenCalledTimes(1);
+    expect(wp.send.mock.calls[0][1]).toMatchObject({ title: "Te mencionaron 4 veces en el CRM" });
+  });
+  it("se anota ANTES de mandar y sin dispositivos queda anotado igual", async () => {
+    const store = mentionStore({ subs: [] }), wp = fakeWebpush();
+    expect(await make(store, wp).run()).toMatchObject({ menciones: 1, sent: 0 });
+    expect(store.markPushSent).toHaveBeenCalledWith(["mencion-cm1-ale"]);
+    expect(wp.send).not.toHaveBeenCalled();
+  });
+  it("si falla la consulta de menciones, los avisos de asignaciones siguen", async () => {
+    const store = mentionStore(); store.listRecentMentions = vi.fn(async () => { throw new Error("Supabase 500"); }); store.listRecentAssignments = vi.fn(async () => [asg({ user_id: "ale" })]);
+    expect(await make(store, fakeWebpush()).run()).toMatchObject({ assignments: 1, sent: 1, menciones: 0 });
+  });
+  it("si no se pueden leer los nombres de los negocios igual avisa", async () => {
+    const store = mentionStore(); store.listDealNames = vi.fn(async () => { throw new Error("boom"); });
+    const wp = fakeWebpush();
+    await make(store, wp).run();
+    expect(wp.send.mock.calls[0][1].title).toBe("Hernán te mencionó");
   });
 });
