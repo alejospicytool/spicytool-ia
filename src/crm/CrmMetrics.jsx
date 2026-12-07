@@ -2,7 +2,7 @@
 // monto cerrado, motivos de pérdida) comparado contra el período anterior. La lógica está en crmMetrics.js.
 import { useState } from "react";
 import { fmtDate, money } from "./crmLogic.js";
-import { PERIODS, SIN_FUENTE, compare, computeStats, groupStats, matchOrigin, originOptions, periodRange, previousRange, rangeDates, rangeLabel } from "./crmMetrics.js";
+import { PERIODS, SERIES_UNITS, SIN_FUENTE, compare, computeStats, groupStats, matchOrigin, originOptions, periodRange, previousRange, rangeDates, rangeLabel, timeSeries } from "./crmMetrics.js";
 
 const Table = ({ head, rows }) => (
   <div className="crm-tbl-wrap"><table className="crm-tbl"><thead><tr>{head.map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
@@ -23,6 +23,56 @@ function change(cur, prev, { fmt = (x) => String(x), lowerIsBetter = false } = {
 }
 
 const LIST_OF = { agendadas: "agendada", realizadas: "realizada", propuestas: "propuesta", ganados: "ganado", nuevos: "nuevos", mrr: "ganado", dias: "ganado", perdidos: "perdido" };
+
+const SERIES_METRICS = [["agendadas", "Reuniones agendadas"], ["realizadas", "Reuniones realizadas"], ["propuestas", "Propuestas enviadas"], ["ganados", "Cierres ganados"], ["perdidos", "Cierres perdidos"], ["nuevos", "Negocios nuevos"], ["mrr", "Monto cerrado (MRR)"]];
+const valueOf = (row, key) => (key === "mrr" ? row.mrrWon : row.counts[key]);
+
+// Barras simples: una por período, la del período en curso más clara (todavía no terminó).
+function BarChart({ rows, metric }) {
+  const W = 720, H = 190, pl = 34, pb = 26, pt = 18, ih = H - pb - pt, vals = rows.map((r) => valueOf(r, metric));
+  const max = Math.max(1, ...vals), slot = (W - pl - 8) / Math.max(1, rows.length), bw = Math.min(46, slot * 0.6);
+  const label = (v) => (metric === "mrr" ? money(v).replace("USD ", "") : String(v));
+  return (
+    <svg className="chart" viewBox={"0 0 " + W + " " + H} role="img" aria-label="Evolución por período">
+      <line className="gl" x1={pl} x2={W - 8} y1={pt + ih} y2={pt + ih} />
+      {rows.map((r, i) => {
+        const v = vals[i], h = ih * v / max, cx = pl + slot * (i + 0.5);
+        return (
+          <g key={r.label + i}>
+            {v > 0 && <rect x={cx - bw / 2} y={pt + ih - h} width={bw} height={h} rx="3" fill={r.current ? "#F5A3A3" : "#EF3E3E"}><title>{r.label + ": " + label(v) + (r.current ? " (en curso)" : "")}</title></rect>}
+            <text x={cx} y={pt + ih - h - 5} textAnchor="middle" className="tot">{v > 0 ? label(v) : ""}</text>
+            <text x={cx} y={H - 8} textAnchor="middle">{r.label}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+// Evolución: la misma etapa semana por semana, mes por mes, etc. (con los filtros de vendedor y fuente de arriba).
+function EvolutionPanel({ deals, stages, today, view, setView }) {
+  const unit = view.mevunit || "semana", metric = view.mevmetric || "propuestas";
+  const rows = timeSeries(deals, stages, unit, today);
+  const metricLabel = (SERIES_METRICS.find((x) => x[0] === metric) || SERIES_METRICS[0])[1];
+  const tot = (key) => rows.reduce((a, r) => a + valueOf(r, key), 0);
+  const cols = [["agendadas", "Agendadas"], ["realizadas", "Realizadas"], ["propuestas", "Propuestas"], ["ganados", "Ganados"], ["perdidos", "Perdidos"], ["nuevos", "Nuevos"], ["mrr", "MRR cerrado"]];
+  const cell = (r, key) => { const v = valueOf(r, key); const t = key === "mrr" ? money(v) : v; return key === metric ? <strong key={key}>{t}</strong> : t; };
+  return (
+    <section className="crm-panel"><h2>Evolución por período</h2>
+      <p className="crm-note">Cuántos negocios entraron a cada etapa en cada semana, mes, trimestre o cuatrimestre, con los filtros de vendedor y fuente de arriba. Arranca en el primer período con datos (el recorrido se registra desde el 10 de noviembre de 2026). El último período todavía está en curso.</p>
+      <div className="crm-mrange">
+        <div className="crm-flags" role="group" aria-label="Agrupar por">
+          {SERIES_UNITS.map((u) => <button key={u[0]} className="crm-flag" aria-pressed={unit === u[0]} onClick={() => setView({ mevunit: u[0] })}>Por {u[1].toLowerCase()}</button>)}
+        </div>
+        <select className="spicy-select" aria-label="Etapa a graficar" value={metric} onChange={(e) => setView({ mevmetric: e.target.value })}>{SERIES_METRICS.map((m) => <option key={m[0]} value={m[0]}>{m[1]}</option>)}</select>
+      </div>
+      <BarChart rows={rows} metric={metric} />
+      <p className="crm-note" style={{ margin: "6px 0 10px" }}>{metricLabel}: {metric === "mrr" ? money(tot("mrr")) : tot(metric)} en total en estos {rows.length} períodos.</p>
+      <Table head={["Período"].concat(cols.map((c) => c[1]))}
+        rows={rows.slice().reverse().map((r) => [<span key="p">{r.label}{r.current ? <small> (en curso)</small> : ""}</span>].concat(cols.map((c) => cell(r, c[0]))))} />
+    </section>
+  );
+}
 
 export function MetricsView({ crm, view, setView, open }) {
   const c = crm.S.config, today = crm.today;
@@ -99,6 +149,7 @@ export function MetricsView({ crm, view, setView, open }) {
             : <p className="crm-note" style={{ margin: 0 }}>Ninguno en este período.</p>}
         </section>
       )}
+      <EvolutionPanel deals={deals} stages={c.stages} today={today} view={view} setView={setView} />
       <section className="crm-panel"><h2>Conversión entre etapas</h2>
         <p className="crm-note">De los negocios que llegaron a la primera etapa durante el período, cuántos ya llegaron a la siguiente. Los del período todavía pueden avanzar, así que el porcentaje del período en curso suele subir con los días.</p>
         <Table head={["Paso", "Período", "Negocios", "Período anterior", "Cambio"]} rows={convRows} />

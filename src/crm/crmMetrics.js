@@ -5,7 +5,7 @@
 import { addDaysISO } from "../timeTracking.js";
 import { addMonths, daysBetween, MES } from "./crmLogic.js";
 
-export const PERIODS = [["semana", "Esta semana"], ["mes", "Este mes"], ["cuatrimestre", "Este cuatrimestre"], ["anio", "Este año"], ["rango", "Rango de fechas"]];
+export const PERIODS = [["semana", "Esta semana"], ["mes", "Este mes"], ["trimestre", "Este trimestre"], ["cuatrimestre", "Este cuatrimestre"], ["anio", "Este año"], ["rango", "Rango de fechas"]];
 // Etapas del embudo que se miden. Ganado y perdido se reconocen por el tipo de etapa (kind), no por el id.
 export const STAGE_IDS = { agendada: "demo_ag", realizada: "demo_re", propuesta: "prop", negociacion: "nego" };
 
@@ -23,9 +23,9 @@ export function periodRange(kind, today, custom = {}) {
     return { kind, from, to: addDaysISO(from, 6) };
   }
   if (kind === "mes") return { kind, from: today.slice(0, 7) + "-01", to: lastDayOf(today.slice(0, 7)) };
-  if (kind === "cuatrimestre") {
-    const sm = Math.floor((m - 1) / 4) * 4 + 1, start = y + "-" + pad(sm);
-    return { kind, from: start + "-01", to: lastDayOf(addMonths(start, 3)) };
+  if (kind === "trimestre" || kind === "cuatrimestre") {
+    const n = kind === "trimestre" ? 3 : 4, sm = Math.floor((m - 1) / n) * n + 1, start = y + "-" + pad(sm);
+    return { kind, from: start + "-01", to: lastDayOf(addMonths(start, n - 1)) };
   }
   if (kind === "anio") return { kind, from: y + "-01-01", to: y + "-12-31" };
   if (kind === "rango") {
@@ -42,7 +42,7 @@ export function previousRange(range, today) {
   let from, to;
   if (range.kind === "semana") { from = addDaysISO(range.from, -7); to = addDaysISO(from, 6); }
   else if (range.kind === "mes") { const ym = addMonths(range.from.slice(0, 7), -1); from = ym + "-01"; to = lastDayOf(ym); }
-  else if (range.kind === "cuatrimestre") { const ym = addMonths(range.from.slice(0, 7), -4); from = ym + "-01"; to = lastDayOf(addMonths(ym, 3)); }
+  else if (range.kind === "trimestre" || range.kind === "cuatrimestre") { const n = range.kind === "trimestre" ? 3 : 4, ym = addMonths(range.from.slice(0, 7), -n); from = ym + "-01"; to = lastDayOf(addMonths(ym, n - 1)); }
   else if (range.kind === "anio") { const y = +range.from.slice(0, 4) - 1; from = y + "-01-01"; to = y + "-12-31"; }
   else { const len = daysBetween(range.from, range.to) + 1; to = addDaysISO(range.from, -1); from = addDaysISO(to, -(len - 1)); }
   let partial = false;
@@ -60,6 +60,7 @@ export function rangeLabel(r) {
   const m1 = +r.from.slice(5, 7), m2 = +r.to.slice(5, 7), y = r.from.slice(0, 4);
   if (r.kind === "semana") return "Semana del " + fmtShort(r.from) + " al " + fmtShort(r.to);
   if (r.kind === "mes") return MES_LARGO[m1 - 1][0].toUpperCase() + MES_LARGO[m1 - 1].slice(1) + " " + y;
+  if (r.kind === "trimestre") return "Trimestre " + MES[m1 - 1] + "–" + MES[m2 - 1] + " " + y;
   if (r.kind === "cuatrimestre") return "Cuatrimestre " + MES[m1 - 1] + "–" + MES[m2 - 1] + " " + y;
   if (r.kind === "anio") return "Año " + y;
   return fmtFull(r.from) + " al " + fmtFull(r.to);
@@ -173,4 +174,37 @@ export function originOptions(config, deals) {
   const out = [];
   [...((config && config.sources) || []), ...deals.map((d) => d.origen)].forEach((o) => { const v = String(o || "").trim(); if (v && !out.includes(v)) out.push(v); });
   return out;
+}
+
+// ── evolución: una fila por semana / mes / trimestre / cuatrimestre ──
+export const SERIES_UNITS = [["semana", "Semana", 12], ["mes", "Mes", 12], ["trimestre", "Trimestre", 4], ["cuatrimestre", "Cuatrimestre", 3]];
+// Etiqueta corta de cada barra / fila.
+export function bucketLabel(r) {
+  const m1 = +r.from.slice(5, 7), m2 = +r.to.slice(5, 7), y2 = r.from.slice(2, 4);
+  if (r.kind === "semana") return fmtShort(r.from);
+  if (r.kind === "mes") return MES[m1 - 1] + " " + y2;
+  if (r.kind === "trimestre") return "T" + (Math.floor((m1 - 1) / 3) + 1) + " " + r.from.slice(0, 4);
+  return MES[m1 - 1] + "–" + MES[m2 - 1] + " " + y2;
+}
+// Los últimos `count` períodos de esa unidad, el actual al final.
+export function bucketRanges(unit, today, count) {
+  const out = [];
+  let r = periodRange(unit, today);
+  if (!r) return out;
+  for (let i = 0; i < count; i++) { out.unshift({ kind: unit, from: r.from, to: r.to }); r = previousRange({ kind: unit, from: r.from, to: r.to }, "9999-12-31"); }
+  return out;
+}
+// Fecha más antigua con actividad registrada (para no mostrar meses y semanas vacíos de antes del primer dato).
+export function firstActivity(deals, stages) {
+  return deals.map((d) => dealTimeline(d, stages).startedAt).filter(Boolean).sort()[0] || "";
+}
+// Serie de la evolución. Se saltean los períodos anteriores al primer registro; el actual se marca `current` (todavía no terminó).
+export function timeSeries(deals, stages, unit, today) {
+  const u = SERIES_UNITS.find((x) => x[0] === unit) || SERIES_UNITS[0];
+  const first = firstActivity(deals, stages);
+  const ranges = bucketRanges(u[0], today, u[2]).filter((r) => !first || r.to >= first);
+  return ranges.map((r) => {
+    const st = computeStats(deals, stages, r);
+    return { range: r, label: bucketLabel(r), current: today >= r.from && today <= r.to, counts: st.counts, mrrWon: st.mrrWon, conv: st.conv, avgCloseDays: st.avgCloseDays };
+  });
 }

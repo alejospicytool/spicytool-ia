@@ -17,7 +17,7 @@ import { sellerOfUser, effectiveSeller } from "./crmMe.js";
 
 // v2: antes la vista guardaba "todos los vendedores" como si lo hubiera elegido la persona; con la clave nueva se ignora lo viejo y se abre filtrado por el vendedor logueado.
 const VIEW_KEY = "crm-view-v2";
-const loadView = () => { try { return { tab: "hoy", q: "", seller: null, tag: "", country: "", flag: "", tkind: "", tseller: null, tdone: false, origin: "", period: "", pfrom: "", pto: "", mperiod: "mes", mfrom: "", mto: "", mseller: null, morigin: "", ...(JSON.parse(sessionStorage.getItem(VIEW_KEY) || "null") || {}) }; } catch { return { tab: "hoy", q: "", seller: null, tag: "", country: "", flag: "", tkind: "", tseller: null, tdone: false, origin: "", period: "", pfrom: "", pto: "", mperiod: "mes", mfrom: "", mto: "", mseller: null, morigin: "" }; } };
+const loadView = () => { try { return { tab: "hoy", q: "", seller: null, tag: "", country: "", flag: "", tkind: "", tseller: null, tdone: false, origin: "", period: "", pfrom: "", pto: "", mperiod: "mes", mfrom: "", mto: "", mseller: null, morigin: "", mevunit: "semana", mevmetric: "propuestas", ...(JSON.parse(sessionStorage.getItem(VIEW_KEY) || "null") || {}) }; } catch { return { tab: "hoy", q: "", seller: null, tag: "", country: "", flag: "", tkind: "", tseller: null, tdone: false, origin: "", period: "", pfrom: "", pto: "", mperiod: "mes", mfrom: "", mto: "", mseller: null, morigin: "", mevunit: "semana", mevmetric: "propuestas" }; } };
 
 // Estado del CRM + guardado de lo que cambia (con control de versión)
 function useCrmData(sb, onToast, me) {

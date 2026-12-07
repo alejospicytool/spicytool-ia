@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { periodRange, previousRange, rangeLabel, dealTimeline, computeStats, compare, enteredStageAt, groupStats, matchOrigin, SIN_FUENTE, originOptions } from "./crmMetrics.js";
+import { periodRange, previousRange, rangeLabel, dealTimeline, computeStats, compare, enteredStageAt, groupStats, matchOrigin, SIN_FUENTE, originOptions, bucketRanges, bucketLabel, timeSeries } from "./crmMetrics.js";
 
 const stages = [
   { id: "lead", name: "Lead", kind: "open" }, { id: "demo_ag", name: "Demo agendada", kind: "open" }, { id: "demo_re", name: "Reunión realizada", kind: "open" },
@@ -165,5 +165,44 @@ describe("comparación, filtros y grupos", () => {
   it("originOptions: las de la config más las que solo están en deals, sin repetir", () => {
     expect(originOptions({ sources: ["Evento", "Outbound"] }, [{ origen: "Outbound" }, { origen: "Antigua" }, { origen: "" }])).toEqual(["Evento", "Outbound", "Antigua"]);
     expect(originOptions(null, [])).toEqual([]);
+  });
+});
+
+describe("trimestre y evolución", () => {
+  it("trimestre: rango, anterior y etiqueta", () => {
+    expect(periodRange("trimestre", "2026-12-03")).toEqual({ kind: "trimestre", from: "2026-10-01", to: "2026-12-31" });
+    expect(periodRange("trimestre", "2026-03-31")).toMatchObject({ from: "2026-01-01", to: "2026-03-31" });
+    expect(previousRange(periodRange("trimestre", "2026-05-10"), "2027-01-01")).toMatchObject({ from: "2026-01-01", to: "2026-03-31" });
+    expect(previousRange(periodRange("trimestre", "2026-02-10"), "2027-01-01")).toMatchObject({ from: "2025-10-01", to: "2025-12-31" });
+    expect(rangeLabel(periodRange("trimestre", "2026-12-03"))).toBe("Trimestre oct–dic 2026");
+  });
+  it("bucketRanges: los últimos N períodos, el actual al final y sin huecos", () => {
+    const w = bucketRanges("semana", "2026-12-03", 3);
+    expect(w.map((r) => r.from)).toEqual(["2026-11-16", "2026-11-23", "2026-11-30"]);
+    expect(w[2].to).toBe("2026-12-06");
+    expect(bucketRanges("mes", "2026-02-10", 3).map((r) => r.from)).toEqual(["2025-12-01", "2026-01-01", "2026-02-01"]);
+    expect(bucketRanges("trimestre", "2026-12-03", 2).map((r) => [r.from, r.to])).toEqual([["2026-07-01", "2026-09-30"], ["2026-10-01", "2026-12-31"]]);
+    expect(bucketRanges("cuatrimestre", "2026-12-03", 3).map((r) => r.from)).toEqual(["2026-01-01", "2026-05-01", "2026-09-01"]);
+  });
+  it("bucketLabel", () => {
+    expect(bucketLabel({ kind: "semana", from: "2026-11-30", to: "2026-12-06" })).toBe("30 nov");
+    expect(bucketLabel({ kind: "mes", from: "2026-12-01", to: "2026-12-31" })).toBe("dic 26");
+    expect(bucketLabel({ kind: "trimestre", from: "2026-10-01", to: "2026-12-31" })).toBe("T4 2026");
+    expect(bucketLabel({ kind: "cuatrimestre", from: "2026-09-01", to: "2026-12-31" })).toBe("sep–dic 26");
+  });
+  it("timeSeries: cuenta por período, sin períodos anteriores al primer registro y marca el actual", () => {
+    const ds = [
+      deal("1", "prop", [["lead", "2026-11-03"], ["demo_ag", "2026-11-04"], ["demo_re", "2026-11-05"], ["prop", "2026-11-12"]]),
+      deal("2", "prop", [["lead", "2026-11-18"], ["prop", "2026-12-01"]], { vendedor: "Beto" }),
+      deal("3", "won", [["lead", "2026-11-19"], ["prop", "2026-11-20"], ["won", "2026-12-02"]], { mrr: 300 }),
+    ];
+    const s = timeSeries(ds, stages, "semana", "2026-12-03");
+    expect(s[0].range.from).toBe("2026-11-02"); // la semana del primer registro (3/11); antes no hay datos
+    expect(s.map((x) => x.counts.propuestas)).toEqual([0, 1, 1, 0, 1]); // semanas del 2, 9, 16, 23 y 30 de nov
+    expect(s[s.length - 1]).toMatchObject({ current: true, mrrWon: 300 });
+    expect(s.slice(0, -1).every((x) => !x.current)).toBe(true);
+    const m = timeSeries(ds, stages, "mes", "2026-12-03");
+    expect(m.map((x) => [x.label, x.counts.propuestas])).toEqual([["nov 26", 2], ["dic 26", 1]]);
+    expect(timeSeries([], stages, "mes", "2026-12-03")).toHaveLength(12); // sin datos no recorta
   });
 });
