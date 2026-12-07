@@ -167,6 +167,8 @@ function BrandStyles() {
         background: white; border-radius: 12px; border: 1px solid #EBEBEB;
         padding: 20px 24px; margin-bottom: 16px;
       }
+      .spicy-tiles { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 12px; }
+      @media (max-width: 900px) { .spicy-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       .spicy-cuadro { transition: transform .12s ease, box-shadow .12s ease; }
       .spicy-cuadro:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,0.07) !important; }
       .spicy-cuadro:focus-visible { outline: 2px solid ${ST_RED}; outline-offset: 2px; }
