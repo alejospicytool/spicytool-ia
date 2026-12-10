@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   PAID_PLANS, planOf, planLabel, isPaidPlan, validatePlanAssignment, newIdempotencyKey, formatPrice, explainWebhookError, WEBHOOK_ERRORS, validateSupportReason, buildSupportRequest, explainSupportError, SUPPORT_ERRORS, SUPPORT_ACTIONS, AUDIT_ACTIONS, expiryText, REASON_MIN, REASON_MAX, matchesSearch, escapeRegExp, sortUsersRecent, paginate, whatsappProvider, companyIdOf, isMemberOf, isCollaboratorOf, kapsoStatusInfo, kapsoAppsOfUser, kapsoSummary, kapsoQualityInfo, messagingTierLabel, incomingModeLabel, listKapsoRows,
-  validateCompanyEdit, validateContactEdit, diffFields, waLink, couponSummary, buildAuditEntry, userFullName, sortByPosition, isOwner, matchesFilters, isPaused, matchesCompanySearch, sortCompaniesByName, matchesPlan, planCounts, planOptions, NO_PLAN, companiesView, companyPlan, ownerIndex, canOfferSetupLink, explainSetupLinkError, stripeCustomerLinks, billingAccounts, hasPaidPlan, AUDIT_ACTIONS as AUDIT_ACTIONS_2,
+  validateCompanyEdit, validateContactEdit, diffFields, waLink, couponSummary, buildAuditEntry, userFullName, sortByPosition, isOwner, matchesFilters, isPaused, matchesCompanySearch, sortCompaniesByName, matchesPlan, planCounts, planOptions, NO_PLAN, companiesView, companyPlan, ownerIndex, canOfferSetupLink, explainSetupLinkError, stripeCustomerLinks, billingAccounts, hasPaidPlan, AUDIT_ACTIONS as AUDIT_ACTIONS_2, validateCancellation, CANCEL_REASON_MAX, CANCEL_COMMENTS_MAX,
 } from "./adminLogic.js";
 
 describe("planes y suscripciones", () => {
@@ -621,5 +621,37 @@ describe("billingAccounts: cuentas con plan que cobra", () => {
   it("no incluye freemium ni companies cuyo dueño no existe, y entradas raras no rompen", () => {
     expect(billingAccounts(users, cos).some((x) => ["Alfa", "Sin dueño"].includes(x.name))).toBe(false);
     expect(billingAccounts(null, null)).toEqual([]);
+  });
+});
+
+describe("cancelar suscripción", () => {
+  const ok = { email: "Cliente@Ejemplo.test", reason: " Pidió la baja ", comments: " Ticket 1 ", confirmEmail: "cliente@ejemplo.test" };
+  it("válida: recorta el motivo y las notas; el email de confirmación no distingue mayúsculas", () => {
+    const v = validateCancellation(ok);
+    expect(v.ok).toBe(true);
+    expect(v.value).toEqual({ email: "Cliente@Ejemplo.test", reason: "Pidió la baja", comments: "Ticket 1" });
+  });
+  it("el motivo es obligatorio (mínimo 3 letras) y tiene tope", () => {
+    expect(validateCancellation({ ...ok, reason: "  " }).errors.reason).toMatch(/motivo/);
+    expect(validateCancellation({ ...ok, reason: "ab" }).ok).toBe(false);
+    expect(validateCancellation({ ...ok, reason: "x".repeat(CANCEL_REASON_MAX) }).ok).toBe(true);
+    expect(validateCancellation({ ...ok, reason: "x".repeat(CANCEL_REASON_MAX + 1) }).errors.reason).toMatch(/largo/);
+  });
+  it("las notas son opcionales y tienen tope", () => {
+    expect(validateCancellation({ ...ok, comments: undefined }).ok).toBe(true);
+    expect(validateCancellation({ ...ok, comments: "x".repeat(CANCEL_COMMENTS_MAX + 1) }).errors.comments).toMatch(/largas/);
+  });
+  it("hay que escribir el email del cliente: vacío o distinto no confirma", () => {
+    expect(validateCancellation({ ...ok, confirmEmail: "" }).errors.confirmEmail).toBeTruthy();
+    expect(validateCancellation({ ...ok, confirmEmail: "otro@ejemplo.test" }).errors.confirmEmail).toBeTruthy();
+    expect(validateCancellation({ ...ok, confirmEmail: "  cliente@ejemplo.test " }).ok).toBe(true);
+  });
+  it("un cliente sin email válido no se puede cancelar", () => {
+    expect(validateCancellation({ ...ok, email: "", confirmEmail: "" }).errors.email).toBeTruthy();
+  });
+  it("los errores y las acciones de auditoría nuevos están explicados", () => {
+    for (const c of ["STRIPE_CANCEL_FALLIDO", "CANCELACION_NO_DISPONIBLE", "CANCELACION_INCIERTA", "MOTIVO_REQUERIDO", "CONFIRMACION_INVALIDA"]) expect(explainWebhookError(c).title).not.toBe(explainWebhookError("ERROR").title);
+    for (const a of ["subscription_cancel_started", "subscription_cancel_unknown", "subscription_cancel", "subscription_cancel_failed"]) expect(AUDIT_ACTIONS[a]).toBeTruthy();
+    expect(AUDIT_ACTIONS.subscription_cancel_unknown).toMatch(/Stripe/);
   });
 });

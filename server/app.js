@@ -1,4 +1,4 @@
-// API del backoffice. Casi todo es LECTURA. Escribe solo: el cambio de suscripción y el link de tarjeta (billing.js, vía los webhooks
+// API del backoffice. Casi todo es LECTURA. Escribe solo: el cambio y la baja de suscripción y el link de tarjeta (billing.js, vía los webhooks
 // de Spicytool) pausar/activar/editar una company (companies.js) y editar la ficha de un usuario (users.js): todos un $set en Mongo. Cada pedido exige un admin autenticado; los errores nunca devuelven detalles internos.
 // "queries" y "authenticate" se inyectan: así se prueba sin Mongo ni Supabase (app.test.js).
 import express from "express";
@@ -148,9 +148,10 @@ export function createApp({ queries, authenticate, authenticateUser = null, cale
     res.json(await audit.list(req.token, { companyId, limit: int(req.query.limit, 50, 1, 200) }));
   }));
 
-  // ÚNICAS escrituras: cambian la suscripción (COBRA) o generan el link de tarjeta, vía webhooks de Spicytool.
+  // ÚNICAS escrituras de suscripción: cambian el plan (COBRA), lo cancelan (pasa a Freemium) o generan el link de tarjeta, vía webhooks de Spicytool.
   const billed = (fn) => route(async (req, res) => { if (!needId(req, res)) return; const r = await fn(req); res.status(r.status).json(r.body); });
   app.post("/api/admin/users/:id/subscription", billed((req) => billing.assignPlan(req.admin, req.token, req.params.id, req.body)));
+  app.post("/api/admin/users/:id/cancel-subscription", billed((req) => billing.cancelSubscription(req.admin, req.token, req.params.id, req.body)));
   app.post("/api/admin/users/:id/payment-method-url", billed((req) => billing.paymentMethodUrl(req.admin, req.token, req.params.id)));
   // "Entrar como usuario": devuelve un link de un solo uso a la cuenta de un cliente. La contraseña de Spicytool de quien lo pide viaja solo en este pedido
   // y no se guarda ni se loguea (ver server/support.js). La respuesta nunca se cachea (Cache-Control: no-store más arriba).

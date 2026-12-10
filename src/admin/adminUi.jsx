@@ -31,6 +31,10 @@ const ADMIN_CSS = `
 .rv .btn-warn:hover{background:var(--accent-dim)}.rv .btn-warn:disabled{opacity:.5;cursor:not-allowed}
 .rv .btn-charge{padding:8px 16px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600}
 .rv .btn-charge:hover{background:#FDE9A6}.rv .btn-charge:disabled{opacity:.5;cursor:not-allowed}
+.rv .btn-cancelsub{padding:8px 16px;background:#fff;color:#C42F2F;border:1px solid #F8CACA;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600}
+.rv .btn-cancelsub:hover{background:#FEF0F0}.rv .btn-cancelsub:disabled{opacity:.5;cursor:not-allowed}
+.rv .btn-danger{padding:8px 16px;background:#C42F2F;color:#fff;border:1px solid #C42F2F;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600}
+.rv .btn-danger:hover{background:#A82525}.rv .btn-danger:disabled{opacity:.5;cursor:not-allowed}
 .rv .btn-access{padding:8px 16px;background:#fff;color:var(--blue);border:1px solid #CFE0F3;border-radius:8px;cursor:pointer;font-size:13px}
 .rv .btn-access:hover{background:var(--blue-dim)}.rv .btn-access:disabled{opacity:.5;cursor:not-allowed}
 .rv .wa-link{display:inline-flex;align-items:center;gap:5px;color:#128C7E;text-decoration:none;white-space:nowrap}
@@ -169,6 +173,10 @@ const detailText = (a) => {
   if (a.action === "plan_assign_unknown") return `${d.plan} · sin confirmar (${d.reason || "sin respuesta"}): revisar Stripe`;
   if (a.action === "plan_assign") return `${d.previousPlan || "Sin plan"} → ${d.plan} · ${d.stripePriceId}${d.couponId ? " · cupón: " + (d.couponLabel || d.couponId) : ""}`;
   if (a.action === "plan_assign_failed") return `${d.plan || "—"} · no se cobró (${d.code})`;
+  if (a.action === "subscription_cancel_started") return `Motivo: ${d.reason}`;
+  if (a.action === "subscription_cancel_unknown") return `Sin confirmar (${d.why || "sin respuesta"}): revisar Stripe · motivo: ${d.reason}`;
+  if (a.action === "subscription_cancel") return d.alreadyFreemium ? "Ya estaba en Freemium · no se cambió nada" : `${d.previousPlan || "Sin plan"} → ${d.plan || "Freemium"} · motivo: ${d.reason}${(d.failedSteps || []).length ? ` · ${d.failedSteps.length} paso(s) sin completar` : ""}`;
+  if (a.action === "subscription_cancel_failed") return `No se canceló (${d.code}) · motivo: ${d.reason}`;
   if (a.action === "company_edit_failed" || a.action === "contact_edit_failed") return "No se guardó en la base";
   if (a.action === "company_status_failed") return `${d.from ?? "—"} → ${d.to}: no se guardó en la base`;
   if (a.action === "card_link_created") return "Link de un solo uso";

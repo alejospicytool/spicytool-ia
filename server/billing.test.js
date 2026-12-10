@@ -9,10 +9,10 @@ const TOKEN = "jwt-del-admin";
 const PRICE = "price_1UTMSrJdCZldzCmGg8bgtWwm";
 const KEY = "ticket-4821-abc";
 
-const setup = ({ user = { _id: UID, email: "Cliente@Ejemplo.test", name: "Ana", surname: "Paz", companies: ["6650000000000000000000c1"] }, assign, cardLink, auditFails = null, allowedEmails = [], maxPerMinute, now, coupons = [], couponsEnabled = false } = {}) => {
+const setup = ({ cancel, user = { _id: UID, email: "Cliente@Ejemplo.test", name: "Ana", surname: "Paz", companies: ["6650000000000000000000c1"] }, assign, cardLink, auditFails = null, allowedEmails = [], maxPerMinute, now, coupons = [], couponsEnabled = false } = {}) => {
   const records = [];
   const audit = { record: vi.fn(async (token, e) => { if (auditFails && auditFails(e)) throw new Error("audit down"); records.push({ token, ...e }); }) };
-  const webhook = { couponsEnabled, assign: vi.fn(assign || (async () => ({ ok: true, status: 201, body: { message: "ok", userEmail: "Cliente@Ejemplo.test", plan: "SpicyPro", previousPlan: "Freemium", stripePriceId: PRICE, stripeSubscriptionId: "sub_1", oldSubscriptionCancelled: true, billingFailures: [] } }))), cardLink: vi.fn(cardLink || (async () => ({ ok: true, status: 200, body: { userEmail: "x", stripeCustomerId: "cus_1", paymentMethodUpdateUrl: "https://billing.stripe.com/p/session/a" } }))) };
+  const webhook = { couponsEnabled, assign: vi.fn(assign || (async () => ({ ok: true, status: 201, body: { message: "ok", userEmail: "Cliente@Ejemplo.test", plan: "SpicyPro", previousPlan: "Freemium", stripePriceId: PRICE, stripeSubscriptionId: "sub_1", oldSubscriptionCancelled: true, billingFailures: [] } }))), cancel: vi.fn(cancel || (async () => ({ ok: true, status: 200, body: { message: "Subscription cancelled, user moved to Freemium", userEmail: "Cliente@Ejemplo.test", plan: "Freemium", previousPlan: "SpicyPro", stripeSubscriptionId: "sub_9", stripeSubscriptionCancelled: true, failedSteps: [] } }))), cardLink: vi.fn(cardLink || (async () => ({ ok: true, status: 200, body: { userEmail: "x", stripeCustomerId: "cus_1", paymentMethodUpdateUrl: "https://billing.stripe.com/p/session/a" } }))) };
   const log = vi.fn();
   const billing = makeBilling({ getUser: async (id) => (id === UID ? user : null), webhook, audit, allowedEmails, coupons, log, ...(maxPerMinute ? { maxPerMinute } : {}), ...(now ? { now } : {}) });
   return { billing, webhook, audit, records, log };
@@ -189,5 +189,96 @@ describe("cupones al asignar plan", () => {
   it("la lista de cupones que se ofrece está vacía mientras no estén habilitados", () => {
     expect(setup({ coupons: [CUPON], couponsEnabled: false }).billing.couponList()).toEqual([]);
     expect(setup({ coupons: [CUPON], couponsEnabled: true }).billing.couponList()).toEqual([CUPON]);
+  });
+});
+
+describe("cancelar suscripción (pasa a Freemium YA)", () => {
+  const EMAIL = "Cliente@Ejemplo.test";
+  const cin = { reason: "Pidió la baja por WhatsApp", comments: "Ticket 1234", confirmEmail: "cliente@ejemplo.test" };
+  it("camino feliz: registra 'iniciado', llama al webhook con el email de Mongo (no del navegador), registra el resultado y devuelve 200", async () => {
+    const { billing, webhook, records } = setup();
+    const r = await billing.cancelSubscription(ADMIN, TOKEN, UID, cin);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ userEmail: EMAIL, plan: "Freemium", previousPlan: "SpicyPro", stripeSubscriptionId: "sub_9", stripeSubscriptionCancelled: true, alreadyFreemium: false, failedSteps: [], auditWarning: false });
+    expect(webhook.cancel).toHaveBeenCalledWith({ email: EMAIL, reason: "Pidió la baja por WhatsApp", comments: "Ticket 1234" });
+    expect(records.map((x) => x.action)).toEqual(["subscription_cancel_started", "subscription_cancel"]);
+    expect(records[0]).toMatchObject({ token: TOKEN, actor: ADMIN.email, targetType: "user", targetId: UID, companyId: "6650000000000000000000c1", detail: { reason: "Pidió la baja por WhatsApp", comments: "Ticket 1234" } });
+    expect(records[1].detail).toMatchObject({ previousPlan: "SpicyPro", stripeSubscriptionCancelled: true, failedSteps: [] });
+  });
+  it("el 'iniciado' se guarda ANTES de llamar al webhook", async () => {
+    const order = [];
+    const s = setup({ cancel: async () => { order.push("baja"); return { ok: true, status: 200, body: {} }; } });
+    s.audit.record.mockImplementation(async (t, e) => { order.push(e.action); });
+    await s.billing.cancelSubscription(ADMIN, TOKEN, UID, cin);
+    expect(order).toEqual(["subscription_cancel_started", "baja", "subscription_cancel"]);
+  });
+  it("SIN auditoría previa NO se cancela: 503 y el webhook ni se llama", async () => {
+    const { billing, webhook } = setup({ auditFails: () => true });
+    const r = await billing.cancelSubscription(ADMIN, TOKEN, UID, cin);
+    expect(r).toMatchObject({ status: 503, body: { code: "AUDITORIA_NO_DISPONIBLE" } });
+    expect(webhook.cancel).not.toHaveBeenCalled();
+  });
+  it("sin motivo, o con un email de confirmación distinto: 400 y no se audita ni se llama al webhook", async () => {
+    for (const [bad, code] of [[{ ...cin, reason: "  " }, "MOTIVO_REQUERIDO"], [{ ...cin, reason: "x".repeat(201) }, "MOTIVO_REQUERIDO"], [{ ...cin, confirmEmail: "otro@ejemplo.test" }, "CONFIRMACION_INVALIDA"], [{ ...cin, confirmEmail: "" }, "CONFIRMACION_INVALIDA"], [{}, "CONFIRMACION_INVALIDA"]]) {
+      const { billing, webhook, audit } = setup();
+      const r = await billing.cancelSubscription(ADMIN, TOKEN, UID, bad);
+      expect(r).toMatchObject({ status: 400, body: { code } });
+      expect(webhook.cancel).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    }
+  });
+  it("la confirmación no distingue mayúsculas, y las notas son opcionales (no viajan si están vacías)", async () => {
+    const { billing, webhook } = setup();
+    expect((await billing.cancelSubscription(ADMIN, TOKEN, UID, { reason: "Baja", confirmEmail: "CLIENTE@EJEMPLO.TEST" })).status).toBe(200);
+    expect(webhook.cancel).toHaveBeenCalledWith({ email: EMAIL, reason: "Baja", comments: "" });
+  });
+  it("ya estaba en Freemium: 200 con alreadyFreemium y queda registrado", async () => {
+    const { billing, records } = setup({ cancel: async () => ({ ok: true, status: 200, body: { message: "already", userEmail: EMAIL, plan: "Freemium", alreadyFreemium: true } }) });
+    const r = await billing.cancelSubscription(ADMIN, TOKEN, UID, cin);
+    expect(r).toMatchObject({ status: 200, body: { alreadyFreemium: true, plan: "Freemium", failedSteps: [] } });
+    expect(records[1].detail.alreadyFreemium).toBe(true);
+  });
+  it("pasos que no se completaron (failedSteps) y errores de Kapso se devuelven y se registran", async () => {
+    const { billing, records } = setup({ cancel: async () => ({ ok: true, status: 200, body: { plan: "Freemium", previousPlan: "FreeTrial", stripeSubscriptionCancelled: true, failedSteps: ["No se pudo pausar la campaña X"], kapsoLinesReleased: 1, kapsoLineErrors: ["línea 2"] } }) });
+    const r = await billing.cancelSubscription(ADMIN, TOKEN, UID, cin);
+    expect(r.body).toMatchObject({ failedSteps: ["No se pudo pausar la campaña X"], kapsoLinesReleased: 1, kapsoLineErrors: ["línea 2"] });
+    expect(records[1].detail.failedSteps).toEqual(["No se pudo pausar la campaña X"]);
+  });
+  it("Stripe no canceló (502): se devuelve el error, se registra como fallido y no se afirma nada más", async () => {
+    const { billing, records } = setup({ cancel: async () => ({ ok: false, status: 502, code: "STRIPE_CANCEL_FALLIDO", message: "sigue activa", extra: {} }) });
+    const r = await billing.cancelSubscription(ADMIN, TOKEN, UID, cin);
+    expect(r).toMatchObject({ status: 502, body: { code: "STRIPE_CANCEL_FALLIDO", auditWarning: false } });
+    expect(records.map((x) => x.action)).toEqual(["subscription_cancel_started", "subscription_cancel_failed"]);
+    expect(records[1].detail).toMatchObject({ code: "STRIPE_CANCEL_FALLIDO", status: 502 });
+  });
+  it("resultado incierto (red o tiempo): 504 CANCELACION_INCIERTA, se registra 'unknown' y NO se dice que falló ni que se canceló", async () => {
+    const { billing, records } = setup({ cancel: async () => { throw new UncertainOutcome("falló la conexión"); } });
+    const r = await billing.cancelSubscription(ADMIN, TOKEN, UID, cin);
+    expect(r).toMatchObject({ status: 504, body: { code: "CANCELACION_INCIERTA" } });
+    expect(records.map((x) => x.action)).toEqual(["subscription_cancel_started", "subscription_cancel_unknown"]);
+  });
+  it("si la baja salió bien pero la auditoría final falla: 200 con auditWarning y queda en el log", async () => {
+    const { billing, log } = setup({ auditFails: (e) => e.action === "subscription_cancel" });
+    const r = await billing.cancelSubscription(ADMIN, TOKEN, UID, cin);
+    expect(r.status).toBe(200);
+    expect(r.body.auditWarning).toBe(true);
+    expect(log.mock.calls.flat().join(" ")).toContain("subscription_cancel");
+  });
+  it("usuario inexistente 404, lista de emails permitidos 403 y tope de intentos 429, sin llamar al webhook", async () => {
+    const a = setup();
+    expect((await a.billing.cancelSubscription(ADMIN, TOKEN, "000000000000000000000000", cin)).status).toBe(404);
+    const b = setup({ allowedEmails: ["otro@ejemplo.test"] });
+    expect(await b.billing.cancelSubscription(ADMIN, TOKEN, UID, cin)).toMatchObject({ status: 403, body: { code: "FUERA_DE_LA_LISTA" } });
+    const c = setup({ maxPerMinute: 1, now: () => 1_000_000 });
+    expect((await c.billing.cancelSubscription(ADMIN, TOKEN, UID, cin)).status).toBe(200);
+    expect((await c.billing.cancelSubscription(ADMIN, TOKEN, UID, cin)).status).toBe(429);
+    for (const s of [a, b]) expect(s.webhook.cancel).not.toHaveBeenCalled();
+    expect(c.webhook.cancel).toHaveBeenCalledTimes(1);
+  });
+  it("el motivo y las notas se recortan de espacios y el token del webhook nunca aparece en la auditoría", async () => {
+    const { billing, records } = setup();
+    await billing.cancelSubscription(ADMIN, TOKEN, UID, { ...cin, reason: "  Baja  " });
+    expect(records[0].detail.reason).toBe("Baja");
+    expect(JSON.stringify(records)).not.toMatch(/x-webhook-token|TOKEN_SECRETO/);
   });
 });

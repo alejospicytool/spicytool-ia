@@ -80,6 +80,8 @@ export const setUserKapsoApp = (userId, appId) => post(`/users/${encodeURICompon
 export const getKapsoSetupLink = (appId) => post(`/kapso-apps/${encodeURIComponent(appId)}/setup-link`);
 // COBRA de verdad la tarjeta del cliente. La clave de idempotencia evita cobrar dos veces si se reintenta.
 export const assignPlan = (userId, { plan, stripePriceId, idempotencyKey, couponId } = {}) => post(`/users/${encodeURIComponent(userId)}/subscription`, { plan, stripePriceId, idempotencyKey, ...(couponId ? { couponId } : {}) });
+// Cancela la suscripción y pasa al cliente a Freemium AL INSTANTE (no se deshace desde acá). confirmEmail: el email escrito a mano para confirmar; lo vuelve a comprobar el servidor.
+export const cancelSubscription = (userId, { reason, comments, confirmEmail } = {}) => post(`/users/${encodeURIComponent(userId)}/cancel-subscription`, { reason, ...(comments ? { comments } : {}), confirmEmail });
 export const getPaymentMethodUrl = (userId) => post(`/users/${encodeURIComponent(userId)}/payment-method-url`);
 // "Entrar como usuario": el servidor hace el login con la cuenta de Spicytool de quien lo pide ({ email, password }, solo para este pedido: no se guardan)
 // y devuelve el link. El email y la company del usuario los toma el servidor de Mongo; acá solo viaja el motivo.

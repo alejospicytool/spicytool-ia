@@ -22,6 +22,7 @@ const billing = {
   couponList: vi.fn(() => [{ id: "START-10-3M", label: "10% por 3 meses" }]),
   assignPlan: vi.fn(async () => ({ status: 201, body: { message: "ok" } })),
   paymentMethodUrl: vi.fn(async () => ({ status: 200, body: { paymentMethodUpdateUrl: "https://billing.stripe.com/p/session/a" } })),
+  cancelSubscription: vi.fn(async () => ({ status: 200, body: { plan: "Freemium" } })),
 };
 const companies = {
   setStatus: vi.fn(async () => ({ status: 200, body: { _id: "x", status: "paused" } })),
@@ -146,6 +147,19 @@ describe("API del backoffice (solo lectura)", () => {
     expect(r.status).toBe(402);
     expect(await r.json()).toMatchObject({ code: "PAGO_RECHAZADO" });
   });
+  it("cancelar suscripción: solo POST con admin; pasa admin, token, id y el cuerpo; devuelve el status del servicio", async () => {
+    const body = { reason: "Pidió la baja", confirmEmail: "a@b.test" };
+    const r = await call(`/api/admin/users/${ID}/cancel-subscription`, { method: "POST", body });
+    expect(r.status).toBe(200);
+    expect(billing.cancelSubscription).toHaveBeenCalledWith(ADMIN, "admin", ID, body);
+    expect((await call(`/api/admin/users/${ID}/cancel-subscription`, { method: "GET" })).status).toBe(404);
+    expect((await call(`/api/admin/users/${ID}/cancel-subscription`, { method: "POST", token: null, body })).status).toBe(401);
+    expect((await call("/api/admin/users/xyz/cancel-subscription", { method: "POST", body })).status).toBe(400);
+    billing.cancelSubscription.mockResolvedValueOnce({ status: 502, body: { code: "STRIPE_CANCEL_FALLIDO", message: "x" } });
+    const e = await call(`/api/admin/users/${ID}/cancel-subscription`, { method: "POST", body });
+    expect(e.status).toBe(502);
+    expect(await e.json()).toMatchObject({ code: "STRIPE_CANCEL_FALLIDO" });
+  });
   it("link de tarjeta: POST con admin", async () => {
     const r = await call(`/api/admin/users/${ID}/payment-method-url`, { method: "POST", body: {} });
     expect(r.status).toBe(200);
@@ -228,9 +242,9 @@ describe("permisos: ver sin poder hacer cambios", () => {
     expect((await call("/api/admin/audit", { token: "reader" })).status).toBe(200);
   });
   it("quien solo puede ver recibe 403 en TODA escritura y no se llega a ejecutar nada", async () => {
-    for (const m of [billing.assignPlan, billing.paymentMethodUrl, companies.setStatus, companies.edit, users.editContact, support.createLink]) m.mockClear();
+    for (const m of [billing.assignPlan, billing.cancelSubscription, billing.paymentMethodUrl, companies.setStatus, companies.edit, users.editContact, support.createLink]) m.mockClear();
     const posts = [
-      [`/api/admin/users/${ID}/subscription`, { plan: "SpicyPro" }], [`/api/admin/users/${ID}/payment-method-url`, {}], [`/api/admin/users/${ID}/support-link`, { reason: "x" }],
+      [`/api/admin/users/${ID}/subscription`, { plan: "SpicyPro" }], [`/api/admin/users/${ID}/cancel-subscription`, { reason: "x" }], [`/api/admin/users/${ID}/payment-method-url`, {}], [`/api/admin/users/${ID}/support-link`, { reason: "x" }],
       [`/api/admin/companies/${ID}/status`, { status: "paused" }], [`/api/admin/companies/${ID}`, { name: "X" }], [`/api/admin/users/${ID}`, { name: "X" }],
       ["/api/admin/cualquier-cosa-nueva", {}],
     ];
@@ -239,7 +253,7 @@ describe("permisos: ver sin poder hacer cambios", () => {
       expect(r.status).toBe(403);
       expect((await r.json()).code).toBe("SIN_PERMISO_ACCIONES");
     }
-    for (const m of [billing.assignPlan, billing.paymentMethodUrl, companies.setStatus, companies.edit, users.editContact, support.createLink]) expect(m).not.toHaveBeenCalled();
+    for (const m of [billing.assignPlan, billing.cancelSubscription, billing.paymentMethodUrl, companies.setStatus, companies.edit, users.editContact, support.createLink]) expect(m).not.toHaveBeenCalled();
     for (const method of ["PUT", "PATCH", "DELETE"]) expect((await call(`/api/admin/companies/${ID}`, { method, token: "reader", body: {} })).status).toBe(403);
   });
   it("quien puede hacer cambios sigue pasando", async () => {

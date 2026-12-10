@@ -25,6 +25,20 @@ export function validatePlanAssignment({ email, plan, stripePriceId }) {
   return { ok: Object.keys(errors).length === 0, errors, value: { email: e, plan: p, stripePriceId: price } };
 }
 
+// Cancelar la suscripción de un cliente (webhook subscription/cancel): lo pasa a Freemium YA y no se puede deshacer desde acá.
+// El motivo es obligatorio (queda en el registro y en el aviso de Discord, que muestra los primeros 200 caracteres) y hay que escribir el email del cliente para confirmar.
+export const CANCEL_REASON_MAX = 200, CANCEL_COMMENTS_MAX = 500;
+export function validateCancellation({ email, reason, comments, confirmEmail }) {
+  const errors = {};
+  const e = String(email ?? "").trim(), r = String(reason ?? "").trim(), c = String(comments ?? "").trim(), typed = String(confirmEmail ?? "").trim();
+  if (!EMAIL_RE.test(e)) errors.email = "El email del cliente no es válido.";
+  if (r.length < 3) errors.reason = "Escribí el motivo de la baja (queda en el registro y en el aviso de Discord).";
+  else if (r.length > CANCEL_REASON_MAX) errors.reason = `El motivo es muy largo (máximo ${CANCEL_REASON_MAX} caracteres).`;
+  if (c.length > CANCEL_COMMENTS_MAX) errors.comments = `Las notas son muy largas (máximo ${CANCEL_COMMENTS_MAX} caracteres).`;
+  if (typed.toLowerCase() !== e.toLowerCase() || !typed) errors.confirmEmail = "Para confirmar, escribí el email del cliente tal cual.";
+  return { ok: Object.keys(errors).length === 0, errors, value: { email: e, reason: r, comments: c } };
+}
+
 // Clave para que Stripe no cobre dos veces si se reintenta la misma operación.
 export function newIdempotencyKey(now = Date.now(), random = Math.random) {
   const rnd = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : Array.from({ length: 4 }, () => Math.floor(random() * 0xffff).toString(16).padStart(4, "0")).join("");
@@ -50,6 +64,11 @@ export const WEBHOOK_ERRORS = {
   DEMASIADOS_INTENTOS: { title: "Demasiados intentos seguidos", action: "Esperá un minuto y volvé a probar." },
   AUDITORIA_NO_DISPONIBLE: { title: "No se pudo guardar el registro de auditoría", action: "Por seguridad no se cobró nada. Revisá que la tabla admin_audit exista en Supabase." },
   WEBHOOK_NO_CONFIGURADO: { title: "El cobro no está configurado", action: "Falta BACKOFFICE_WEBHOOK_TOKEN en el servidor." },
+  STRIPE_CANCEL_FALLIDO: { title: "Stripe no pudo cancelar la suscripción", action: "No se cambió nada: el cliente sigue con su plan. Probá de nuevo en un rato o cancelala en Stripe y volvé a llamar." },
+  CANCELACION_NO_DISPONIBLE: { title: "La cancelación todavía no está habilitada en producción", action: "Spicytool tiene que hacer un release pendiente. No se cambió nada." },
+  CANCELACION_INCIERTA: { title: "No se pudo confirmar si se canceló", action: "Es seguro reintentar: si ya estaba cancelada, responde que ya era Freemium. Antes, mirá el aviso de Discord y la suscripción en Stripe." },
+  MOTIVO_REQUERIDO: { title: "Falta el motivo de la baja", action: "Escribí por qué se cancela (mínimo 3 letras)." },
+  CONFIRMACION_INVALIDA: { title: "El email de confirmación no coincide", action: "Escribí el email del cliente tal cual para confirmar la baja." },
   RESULTADO_INCIERTO: { title: "No se pudo confirmar si se cobró", action: "Antes de reintentar, mirá Stripe y el aviso de Discord. Si reintentás, se usa la misma clave y Stripe no cobra dos veces." },
   CLAVE_INVALIDA: { title: "La clave de la operación no es válida", action: "Cerrá el formulario y volvé a abrirlo." },
   STRIPE_PORTAL_FALLIDO: { title: "Stripe no pudo generar el link", action: "Probá de nuevo en un minuto; si sigue, avisá a un desarrollador." },
@@ -309,6 +328,10 @@ export const AUDIT_ACTIONS = {
   plan_assign_unknown: "Cambio de plan sin confirmar (revisar Stripe)",
   plan_assign: "Asignó un plan (cobró)",
   plan_assign_failed: "Intentó asignar un plan (no se cobró)",
+  subscription_cancel_started: "Inició una cancelación de suscripción",
+  subscription_cancel_unknown: "Cancelación sin confirmar (revisar Stripe)",
+  subscription_cancel: "Canceló la suscripción (pasó a Freemium)",
+  subscription_cancel_failed: "Intentó cancelar una suscripción (no se cambió nada)",
   card_link_created: "Generó un link para cambiar la tarjeta",
   support_link_created: "Generó un link de soporte (entrar como usuario)",
   support_link_denied: "Intentó entrar como usuario sin permiso",

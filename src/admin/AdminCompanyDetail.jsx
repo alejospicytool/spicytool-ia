@@ -3,11 +3,11 @@
 // (editar, pausar/activar, cambiar plan, link de tarjeta), todas con confirmación o formulario y con auditoría.
 import { useState } from "react";
 import { Kpi, fmtDate, fmtDateTime } from "../revenue/revenueUi.jsx";
-import { getUser, getCompanyBundle, getPipelineStages, getCredits, listAudit, updateCompany, updateUserContact, setCompanyStatus, assignPlan, getPaymentMethodUrl, createSupportLink, getMyPermissions, adminMode, setUserKapsoApp } from "./adminApi.js";
+import { getUser, getCompanyBundle, getPipelineStages, getCredits, listAudit, updateCompany, updateUserContact, setCompanyStatus, assignPlan, cancelSubscription, getPaymentMethodUrl, createSupportLink, getMyPermissions, adminMode, setUserKapsoApp } from "./adminApi.js";
 import { companyIdOf, isCollaboratorOf, userFullName, whatsappProvider, planOf, planLabel, sortByPosition, kapsoAppsOfUser, kapsoStatusInfo, kapsoQualityInfo, messagingTierLabel, incomingModeLabel } from "./adminLogic.js";
 import { Tabs, DataTable, StatusBadge, ConfirmDialog, AuditList, IdCell, ActGroup, PhoneLink } from "./adminUi.jsx";
 import { useAsync } from "./adminHooks.js";
-import { EditCompanyDialog, EditContactDialog, AssignPlanDialog, CardLinkDialog, SupportSessionDialog } from "./AdminDialogs.jsx";
+import { EditCompanyDialog, EditContactDialog, AssignPlanDialog, CancelSubscriptionDialog, CardLinkDialog, SupportSessionDialog } from "./AdminDialogs.jsx";
 import KapsoSetupLinkButton from "./KapsoSetupLinkButton.jsx";
 import SendToCrmButton from "./SendToCrmDialog.jsx";
 import { canSendToCrm } from "./crmSend.js";
@@ -18,6 +18,9 @@ const ID_COL = { key: "_id", label: "ID de Mongo", render: (r) => <IdCell id={r.
 const NO_ACT_TITLE = "Tu usuario puede ver Admin Spicy pero no hacer cambios. Pedile a un admin que te habilite las acciones.";
 // Mientras no se sabe qué permisos tiene (o si no puede hacer cambios) los botones de acciones quedan deshabilitados. La que manda es la API.
 const cantAct = (perms) => !(perms.data && perms.data.canAct);
+// El botón de cancelar suscripción se apaga si el usuario ya está en Freemium (no hay nada que cancelar) o si no puede hacer cambios.
+const FREEMIUM_TITLE = "Este usuario ya está en Freemium: no hay suscripción para cancelar.";
+const withFreemium = (user, base) => (planOf(user) === "Freemium" ? { disabled: true, title: FREEMIUM_TITLE } : base);
 const num = (v) => (v == null ? "—" : Number(v).toLocaleString("es-AR"));
 const TONE = { green: "badge-green", amber: "badge-yellow", red: "badge-red", muted: "badge-muted" };
 const KapsoStatus = ({ status }) => { const i = kapsoStatusInfo(status); return <span className={"badge " + TONE[i.tone]}>{i.label}</span>; };
@@ -162,6 +165,7 @@ function NoCompanyView({ user, actor, onBack, refresh, dialog, setDialog, acts, 
           <ActGroup label="Plan y cobro">
             <button className="btn-charge" {...acts} onClick={() => setDialog("plan")}>Asignar plan (cobra)</button>
             <button className="btn-secondary" {...acts} onClick={() => setDialog("card")}>Link de tarjeta</button>
+            <button className="btn-cancelsub" {...withFreemium(user, acts)} onClick={() => setDialog("cancel")}>Cancelar suscripción</button>
           </ActGroup>
           <ActGroup label="Cuenta">
             <button className="btn-access" disabled title="Este usuario no tiene company: no hay cuenta para revisar.">Entrar como usuario</button>
@@ -184,6 +188,7 @@ function NoCompanyView({ user, actor, onBack, refresh, dialog, setDialog, acts, 
       </Card>
       {dialog === "contact" && <EditContactDialog user={user} onClose={() => setDialog(null)} onSubmit={submitted((v) => updateUserContact(user._id, v))} />}
       {dialog === "plan" && <AssignPlanDialog user={user} onClose={() => setDialog(null)} onDone={refresh} onSubmit={(v) => assignPlan(user._id, v)} />}
+      {dialog === "cancel" && <CancelSubscriptionDialog user={user} onClose={() => setDialog(null)} onDone={refresh} onSubmit={(v) => cancelSubscription(user._id, v)} />}
       {dialog === "card" && <CardLinkDialog user={user} onClose={() => { setDialog(null); refresh(); }} onSubmit={() => getPaymentMethodUrl(user._id)} />}
     </div>
   );
@@ -244,6 +249,7 @@ export default function AdminCompanyDetail({ userId, actor, crmSb = null, onOpen
           <ActGroup label="Plan y cobro">
             <button className="btn-charge" {...billActs} onClick={() => setDialog("plan")}>Asignar plan (cobra)</button>
             <button className="btn-secondary" {...billActs} onClick={() => setDialog("card")}>Link de tarjeta</button>
+            <button className="btn-cancelsub" {...withFreemium(user, billActs)} onClick={() => setDialog("cancel")}>Cancelar suscripción</button>
           </ActGroup>
           <ActGroup label="Cuenta">
             {onOpenFicha && co && <button className="btn-secondary" onClick={() => onOpenFicha(co._id)} title="Ver la ficha 360 de este cliente: seguimiento, pagos, comercial y tickets">Ver ficha 360</button>}
@@ -297,6 +303,7 @@ export default function AdminCompanyDetail({ userId, actor, crmSb = null, onOpen
       {dialog === "contact" && <EditContactDialog user={user} onClose={() => setDialog(null)} onSubmit={submitted((v) => updateUserContact(user._id, v))} />}
       {dialog === "plan" && <AssignPlanDialog user={user} onClose={() => setDialog(null)} onDone={refresh} onSubmit={(v) => assignPlan(user._id, v)} />}
       {dialog === "support" && <SupportSessionDialog user={user} onClose={() => setDialog(null)} onDone={refresh} needsCredentials={adminMode() === "real"} onSubmit={(reason, creds) => createSupportLink(user._id, reason, creds)} />}
+      {dialog === "cancel" && <CancelSubscriptionDialog user={user} onClose={() => setDialog(null)} onDone={refresh} onSubmit={(v) => cancelSubscription(user._id, v)} />}
       {dialog === "card" && <CardLinkDialog user={user} onClose={() => { setDialog(null); refresh(); }} onSubmit={() => getPaymentMethodUrl(user._id)} />}
       {confirm && <ConfirmDialog title={confirm.title} confirmLabel={confirm.label} danger={confirm.danger} busy={confirmBusy} error={confirmError} onConfirm={runConfirmed} onCancel={() => setConfirm(null)}>{confirm.text}</ConfirmDialog>}
     </div>

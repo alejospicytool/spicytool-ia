@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { configureAdminApi, probeAdminApi, adminMode, listUsers, listCompanies, getUser, getCredits, getMyPermissions, createSupportLink, assignPlan, setCompanyStatus, getKapsoSetupLink, WebhookError, SupportError } from "./adminApi.js";
+import { configureAdminApi, probeAdminApi, adminMode, listUsers, listCompanies, getUser, getCredits, getMyPermissions, createSupportLink, assignPlan, cancelSubscription, setCompanyStatus, getKapsoSetupLink, WebhookError, SupportError } from "./adminApi.js";
 
 // El servidor es lo que decide y valida; acá se comprueba que los pedidos se armen bien y que los errores se traduzcan.
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -49,6 +49,20 @@ describe("armado de los pedidos", () => {
     expect(JSON.parse(lastCall().init.body).couponId).toBe("cup");
     await getKapsoSetupLink("a1");
     expect(lastCall()).toMatchObject({ url: "/api/admin/kapso-apps/a1/setup-link", init: { method: "POST" } });
+  });
+  it("cancelar suscripción: POST con motivo y email de confirmación (las notas vacías no viajan) y el id codificado", async () => {
+    fetchMock.mockResolvedValue(json(200, { plan: "Freemium" }));
+    await cancelSubscription("u/1", { reason: "Pidió la baja", comments: "", confirmEmail: "a@b.test" });
+    expect(lastCall()).toMatchObject({ url: "/api/admin/users/u%2F1/cancel-subscription", init: { method: "POST" } });
+    expect(JSON.parse(lastCall().init.body)).toEqual({ reason: "Pidió la baja", confirmEmail: "a@b.test" });
+    await cancelSubscription("u1", { reason: "Baja", comments: "Ticket 9", confirmEmail: "a@b.test" });
+    expect(JSON.parse(lastCall().init.body).comments).toBe("Ticket 9");
+  });
+  it("cancelar suscripción: un error del servidor llega como WebhookError con su código", async () => {
+    fetchMock.mockResolvedValue(json(502, { code: "STRIPE_CANCEL_FALLIDO", message: "sigue activa" }));
+    const e = await cancelSubscription("u1", { reason: "Baja", confirmEmail: "a@b.test" }).catch((x) => x);
+    expect(e).toBeInstanceOf(WebhookError);
+    expect(e).toMatchObject({ status: 502, code: "STRIPE_CANCEL_FALLIDO" });
   });
   it("los ids se codifican en la dirección", async () => {
     fetchMock.mockResolvedValue(json(200, {}));

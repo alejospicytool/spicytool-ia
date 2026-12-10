@@ -48,5 +48,13 @@ export function makeWebhookClient({ token, baseUrl = "https://api.spicytool.net"
     },
     // POST …/payment-method-url → 200. No cobra.
     cardLink: ({ email }) => post("payment-method-url", { email }),
+    // POST …/subscription/cancel → 200 (doc "Backoffice webhook: cancel subscription", Jonathan, 2026-12-10). Cancela la suscripción de Stripe y pasa al usuario a
+    // Freemium AL INSTANTE (sin reembolso ni "al final del período"). Se puede reintentar sin riesgo: la segunda vez responde alreadyFreemium. Mientras Spicytool
+    // no haga el release, producción responde 404 sin JSON: eso se traduce a CANCELACION_NO_DISPONIBLE (no se cambió nada).
+    cancel: async ({ email, reason, comments }) => {
+      const r = await post("subscription/cancel", { email, ...(reason ? { reason } : {}), ...(comments ? { comments } : {}) });
+      if (!r.ok && r.status === 404 && r.code === "ERROR") return { ...r, code: "CANCELACION_NO_DISPONIBLE", message: "El endpoint de cancelación todavía no existe en este entorno de Spicytool." };
+      return r;
+    },
   };
 }

@@ -2,7 +2,7 @@
 // Validan con adminLogic.js antes de enviar; el error del "servidor" se muestra dentro del diálogo.
 import { useRef, useState } from "react";
 import { Modal } from "../revenue/revenueUi.jsx";
-import { validateCompanyEdit, validateContactEdit, validatePlanAssignment, PAID_PLANS, planOf, planLabel, newIdempotencyKey, formatPrice, couponSummary, explainWebhookError, explainSetupLinkError, validateSupportReason, explainSupportError, expiryText, REASON_MIN, REASON_MAX, userFullName } from "./adminLogic.js";
+import { validateCompanyEdit, validateContactEdit, validatePlanAssignment, validateCancellation, CANCEL_REASON_MAX, CANCEL_COMMENTS_MAX, PAID_PLANS, planOf, planLabel, newIdempotencyKey, formatPrice, couponSummary, explainWebhookError, explainSetupLinkError, validateSupportReason, explainSupportError, expiryText, REASON_MIN, REASON_MAX, userFullName } from "./adminLogic.js";
 import { useAsync } from "./adminHooks.js";
 import { listPrices, listCoupons } from "./adminApi.js";
 
@@ -194,6 +194,78 @@ export function CardLinkDialog({ user, onSubmit, onClose }) {
       {state.error && <div className="err" role="alert">{state.error}</div>}
     </Modal>
   );
+}
+
+// Cancelar la suscripción: Spicytool la cancela en Stripe y pasa al cliente a Freemium AL INSTANTE (campañas y landings de las demás companies se pausan, se quitan los
+// dominios propios). No hay "al final del período", no reembolsa y no se deshace desde acá. Pide un motivo y que se escriba el email del cliente.
+const WARN = { background: "#FEF3C7", color: "#92400E", border: "1px solid #FCE4A0" };
+export function CancelSubscriptionDialog({ user, onSubmit, onClose, onDone }) {
+  const [reason, setReason] = useState(""), [comments, setComments] = useState(""), [typed, setTyped] = useState("");
+  const [touched, setTouched] = useState(false), [busy, setBusy] = useState(false), [result, setResult] = useState(null);
+  const current = planOf(user);
+  const v = validateCancellation({ email: user.email, reason, comments, confirmEmail: typed });
+  const finish = () => { if (result) onDone(); onClose(); }; // tras un intento (con o sin éxito) se refresca el detalle y la auditoría
+  async function cancel() {
+    setTouched(true);
+    if (!v.ok) return;
+    setBusy(true);
+    try { setResult({ ok: true, data: await onSubmit({ reason: v.value.reason, comments: v.value.comments, confirmEmail: typed.trim() }) }); }
+    catch (e) { setResult({ ok: false, code: e.code || "ERROR", message: e.message, extra: e.extra || {} }); }
+    setBusy(false);
+  }
+
+  let body, footer;
+  if (!result) {
+    body = (<>
+      <dl className="kv" style={{ marginBottom: 12 }}>
+        <div><dt>Cliente</dt><dd>{user.email}</dd></div>
+        <div><dt>Plan actual</dt><dd>{planLabel(current)}</dd></div>
+        <div><dt>Suscripción en Stripe</dt><dd>{(user.stripe && user.stripe.subscriptionId) || (user.subscription && user.subscription.subscriptionId) || "—"}</dd></div>
+      </dl>
+      <div className="alert" style={{ background: "#FEF0F0", color: "#C42F2F", border: "1px solid #F8CACA", alignItems: "flex-start", flexDirection: "column", gap: 4, marginBottom: 12 }}>
+        <b>La baja es inmediata y no se puede deshacer desde acá.</b>
+        <span>Se cancela la suscripción en Stripe (sin reembolso) y el cliente pasa a <b>Freemium ahora</b>, aunque ya haya pagado el período. Queda una sola company visible: las demás se ocultan, se pausan sus campañas de Google Ads y se suspenden sus landings. Se quitan los dominios propios. Si estaba en prueba gratis, se desconectan las líneas de WhatsApp que paga Spicytool.</span>
+        <span>Para volver a un plan pago hay que asignarlo de nuevo (eso cobra). Si prefieren que siga hasta el fin del período, cancelen en Stripe con “al final del período”.</span>
+      </div>
+      <Field label="Motivo de la baja" error={touched && v.errors.reason}>
+        <input className="inp" aria-label="Motivo de la baja" maxLength={CANCEL_REASON_MAX + 50} placeholder="Ej.: Pidió la baja por WhatsApp" value={reason} onChange={(e) => setReason(e.target.value)} />
+        <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 6 }}>Queda en el registro y en el aviso de Discord (se muestran los primeros {CANCEL_REASON_MAX} caracteres).</div>
+      </Field>
+      <Field label="Notas (opcional)" error={touched && v.errors.comments}>
+        <textarea className="inp" rows={2} aria-label="Notas" maxLength={CANCEL_COMMENTS_MAX + 100} placeholder="Ej.: Ticket #1234, confirmado con el dueño" value={comments} onChange={(e) => setComments(e.target.value)} />
+      </Field>
+      <Field label={<>Para confirmar, escribí el email del cliente: <b>{user.email}</b></>} error={touched && v.errors.confirmEmail}>
+        <input className="inp" aria-label="Email de confirmación" autoComplete="off" placeholder={user.email} value={typed} onChange={(e) => setTyped(e.target.value)} />
+      </Field>
+    </>);
+    footer = <><button className="btn-secondary" disabled={busy} onClick={onClose}>Volver sin cancelar</button><button className="btn-danger" disabled={busy || !v.ok} onClick={cancel}>{busy ? "Cancelando…" : "Cancelar suscripción ahora"}</button></>;
+  } else if (result.ok) {
+    const d = result.data, steps = d.failedSteps || [], kerr = d.kapsoLineErrors || [];
+    body = (<>
+      {d.alreadyFreemium
+        ? <div className="alert" style={WARN}>Este cliente <b>ya estaba en Freemium</b>: no se cambió nada.</div>
+        : <div className="alert" style={{ background: "#EDFAF3", color: "#15803D", border: "1px solid #BFE8D0" }}>Listo: <b>{d.userEmail}</b> pasó de {planLabel(d.previousPlan)} a <b>Freemium</b>{d.stripeSubscriptionCancelled ? " y su suscripción de Stripe quedó cancelada" : ""}.</div>}
+      {!d.alreadyFreemium && <dl className="kv" style={{ marginTop: 12 }}><div><dt>Suscripción cancelada</dt><dd>{d.stripeSubscriptionId || "—"}</dd></div>{d.kapsoLinesReleased != null && <div><dt>Líneas de WhatsApp liberadas</dt><dd>{d.kapsoLinesReleased}</dd></div>}</dl>}
+      {steps.length > 0 && <div className="alert" style={{ ...WARN, marginTop: 12, alignItems: "flex-start", flexDirection: "column", gap: 4 }}><b>El cliente ya está en Freemium, pero estos pasos no se completaron y hay que resolverlos a mano:</b><ul style={{ margin: 0, paddingLeft: 18 }}>{steps.map((t, i) => <li key={i}>{String(t)}</li>)}</ul></div>}
+      {kerr.length > 0 && <div className="alert" style={{ ...WARN, marginTop: 12, alignItems: "flex-start", flexDirection: "column", gap: 4 }}><b>No se pudieron liberar algunas líneas de WhatsApp:</b><ul style={{ margin: 0, paddingLeft: 18 }}>{kerr.map((t, i) => <li key={i}>{String(t)}</li>)}</ul></div>}
+      {d.auditWarning && <div className="alert" style={{ ...WARN, marginTop: 12 }}>La baja salió bien, pero <b>no se pudo guardar el registro de auditoría</b>. Avisá a un desarrollador (queda en el log del servidor).</div>}
+      {!d.alreadyFreemium && steps.length === 0 && !d.auditWarning && <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 12 }}>El equipo recibe el aviso en Discord automáticamente. Métricas se actualiza sola cuando Stripe lo informa.</div>}
+    </>);
+    footer = <button className="btn-primary" onClick={finish}>Cerrar</button>;
+  } else {
+    const ex = explainWebhookError(result.code);
+    body = (<>
+      <div className="alert" style={{ background: "#FEF0F0", color: "#C42F2F", border: "1px solid #F8CACA", alignItems: "flex-start", flexDirection: "column", gap: 4 }}>
+        <b>{ex.title}</b><span>{ex.action}</span>
+        <span style={{ fontSize: 11 }}>{result.code}{result.message ? ` · ${result.message}` : ""}</span>
+      </div>
+      {result.code === "CANCELACION_INCIERTA"
+        ? <div style={{ fontSize: 11, color: "#92400E", marginTop: 12 }}><b>Puede que sí se haya cancelado.</b> Mirá Discord y Stripe antes de reintentar.</div>
+        : <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 12 }}>No se cambió nada: el cliente sigue con su plan.</div>}
+    </>);
+    footer = <><button className="btn-secondary" onClick={finish}>Cerrar</button><button className="btn-primary" onClick={() => setResult(null)}>Volver al formulario</button></>;
+  }
+  return <Modal title="Cancelar suscripción (pasa a Freemium)" onClose={busy ? () => {} : finish} footer={footer}>{body}</Modal>;
 }
 
 // Link para que el cliente termine de conectar su número de WhatsApp (conexión pendiente de Kapso). Se pide recién al apretar el botón (queda registrado

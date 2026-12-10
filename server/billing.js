@@ -1,4 +1,4 @@
-// Cambio de suscripción y link de tarjeta. COBRA dinero real: cada paso está pensado para que un error nunca cobre de más ni deje
+// Cambio de suscripción, baja de suscripción y link de tarjeta. El cambio de suscripción COBRA dinero real: cada paso está pensado para que un error nunca cobre de más ni deje
 // un cobro sin registro.
 //  1. El email del cliente sale de Mongo y el admin de la sesión de Supabase; el navegador solo dice "qué usuario, qué plan, qué precio".
 //  2. Si hay lista de emails permitidos (WEBHOOK_ALLOWED_EMAILS), solo esos clientes se pueden tocar.
@@ -7,7 +7,7 @@
 //  5. Si la respuesta del cobro no llega (red, tiempo), no se afirma que falló: se avisa que hay que revisar Stripe, y reintentar con la
 //     misma clave de idempotencia no cobra dos veces.
 //  6. Ni el token del webhook ni los links de Stripe se guardan en la auditoría.
-import { validatePlanAssignment, userFullName, companyIdOf } from "../src/admin/adminLogic.js";
+import { validatePlanAssignment, validateCancellation, userFullName, companyIdOf } from "../src/admin/adminLogic.js";
 import { UncertainOutcome } from "./webhooks.js";
 
 const KEY_RE = /^[A-Za-z0-9_.:-]{8,100}$/;
@@ -77,6 +77,41 @@ export function makeBilling({ getUser, webhook, audit, coupons = [], allowedEmai
         return { status: 201, body: { ...b, auditWarning: !saved } };
       }
       const saved = await saveLater(token, { ...base, action: "plan_assign_failed", detail: { ...detail, code: r.code, decline_code: r.extra.decline_code ?? null } });
+      return fail(r.status, r.code, r.message, { ...r.extra, auditWarning: !saved });
+    },
+
+    // Cancela la suscripción y pasa al cliente a Freemium YA (no hay "al final del período" ni reembolso, y no se deshace desde acá).
+    // Mismas salvaguardas que el cobro: el email sale de Mongo, el admin de la sesión, hay que confirmar escribiendo el email del cliente, se audita ANTES
+    // (sin registro previo no se cancela) y un resultado incierto no se declara fallo. Reintentar es seguro: el webhook responde alreadyFreemium.
+    async cancelSubscription(admin, token, userId, input = {}) {
+      const { user, error } = await prepare(admin, userId);
+      if (error) return error;
+      const v = validateCancellation({ email: user.email, reason: input.reason, comments: input.comments, confirmEmail: input.confirmEmail });
+      if (!v.ok) {
+        const code = v.errors.confirmEmail ? "CONFIRMACION_INVALIDA" : "MOTIVO_REQUERIDO";
+        return fail(400, code, Object.values(v.errors)[0]);
+      }
+      const base = { actor: admin.email, ...targetOf(user, userId) };
+      const detail = { reason: v.value.reason, ...(v.value.comments ? { comments: v.value.comments } : {}) };
+      try { await audit.record(token, { ...base, action: "subscription_cancel_started", detail }); }
+      catch (e) { log("Auditoría no disponible:", e.message); return fail(503, "AUDITORIA_NO_DISPONIBLE", "No se pudo guardar el registro de auditoría, por eso no se intentó la cancelación."); }
+
+      let r;
+      try { r = await webhook.cancel({ email: user.email, reason: v.value.reason, comments: v.value.comments }); }
+      catch (e) {
+        if (!(e instanceof UncertainOutcome)) throw e;
+        const saved = await saveLater(token, { ...base, action: "subscription_cancel_unknown", detail: { ...detail, why: e.reason } });
+        return fail(504, "CANCELACION_INCIERTA", "No se pudo confirmar si se canceló. Es seguro reintentar: si ya estaba cancelada, responde que ya era Freemium. Antes, mirá el aviso de Discord y Stripe.", { auditWarning: !saved });
+      }
+
+      if (r.ok) {
+        const b = r.body;
+        const result = { plan: b.plan || "Freemium", previousPlan: b.previousPlan ?? null, stripeSubscriptionId: b.stripeSubscriptionId ?? null, stripeSubscriptionCancelled: b.stripeSubscriptionCancelled ?? null,
+          alreadyFreemium: !!b.alreadyFreemium, failedSteps: Array.isArray(b.failedSteps) ? b.failedSteps : [], kapsoLinesReleased: b.kapsoLinesReleased ?? null, kapsoLineErrors: Array.isArray(b.kapsoLineErrors) ? b.kapsoLineErrors : [] };
+        const saved = await saveLater(token, { ...base, action: "subscription_cancel", detail: { ...detail, ...result } });
+        return { status: 200, body: { message: b.message || null, userEmail: b.userEmail || user.email, ...result, auditWarning: !saved } };
+      }
+      const saved = await saveLater(token, { ...base, action: "subscription_cancel_failed", detail: { ...detail, code: r.code, status: r.status } });
       return fail(r.status, r.code, r.message, { ...r.extra, auditWarning: !saved });
     },
 

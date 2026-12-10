@@ -82,3 +82,31 @@ describe("cupones en el webhook", () => {
     expect(JSON.parse(f.mock.calls[0][1].body)).toEqual(base);
   });
 });
+
+describe("cancelar suscripción en el webhook", () => {
+  it("va a subscription/cancel con email, motivo y notas (y el token en la cabecera); lo vacío no viaja", async () => {
+    const f = reply(200, { message: "Subscription cancelled, user moved to Freemium", plan: "Freemium", failedSteps: [] });
+    const r = await client(f).cancel({ email: "a@b.test", reason: "Pidió la baja", comments: "" });
+    expect(r).toEqual({ ok: true, status: 200, body: { message: "Subscription cancelled, user moved to Freemium", plan: "Freemium", failedSteps: [] } });
+    const [url, opts] = f.mock.calls[0];
+    expect(url).toBe("https://api.spicytool.net/api/webhooks/backoffice/subscription/cancel");
+    expect(opts.headers).toEqual({ "Content-Type": "application/json", "x-webhook-token": "TOKEN_SECRETO" });
+    expect(JSON.parse(opts.body)).toEqual({ email: "a@b.test", reason: "Pidió la baja" });
+  });
+  it("los errores del doc llegan con su código (STRIPE_CANCEL_FALLIDO, USUARIO_NO_ENCONTRADO, EMAIL_INVALIDO)", async () => {
+    expect(await client(reply(502, { code: "STRIPE_CANCEL_FALLIDO", message: "sigue activa" })).cancel({ email: "a@b.test" })).toMatchObject({ ok: false, status: 502, code: "STRIPE_CANCEL_FALLIDO" });
+    expect(await client(reply(404, { code: "USUARIO_NO_ENCONTRADO", message: "no" })).cancel({ email: "a@b.test" })).toMatchObject({ ok: false, status: 404, code: "USUARIO_NO_ENCONTRADO" });
+    expect(await client(reply(400, { code: "EMAIL_INVALIDO", message: "mal" })).cancel({ email: "x" })).toMatchObject({ ok: false, status: 400, code: "EMAIL_INVALIDO" });
+  });
+  it("producción devuelve 404 sin código hasta el release de Spicytool: se traduce a CANCELACION_NO_DISPONIBLE", async () => {
+    expect(await client(reply(404, undefined)).cancel({ email: "a@b.test" })).toMatchObject({ ok: false, status: 404, code: "CANCELACION_NO_DISPONIBLE" });
+    expect(await client(reply(404, { message: "Cannot POST" })).cancel({ email: "a@b.test" })).toMatchObject({ code: "CANCELACION_NO_DISPONIBLE" });
+  });
+  it("401 sin token válido, sin token configurado (no llama a nada) y corte de conexión (incierto)", async () => {
+    expect((await client(reply(401, { message: "x" })).cancel({ email: "a@b.test" })).code).toBe("UNAUTHORIZED");
+    const f = reply(200, {});
+    expect(await makeWebhookClient({ token: "", fetchImpl: f }).cancel({ email: "a@b.test" })).toMatchObject({ ok: false, status: 503, code: "WEBHOOK_NO_CONFIGURADO" });
+    expect(f).not.toHaveBeenCalled();
+    await expect(client(vi.fn(async () => { throw new TypeError("fetch failed"); })).cancel({ email: "a@b.test" })).rejects.toBeInstanceOf(UncertainOutcome);
+  });
+});
