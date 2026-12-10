@@ -21,17 +21,17 @@ const ADMIN_CSS = `
 .rv .adm-table tr.sel td{background:var(--accent-dim)}
 .rv .adm-table td.muted{color:var(--muted)}
 .rv .demo-banner{margin-bottom:16px;font-size:12px;padding:8px 14px;border-radius:10px;background:var(--blue-dim);color:var(--blue);border:1px solid #CFE0F3}
-.rv .detail-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:18px}
-.rv .detail-actions{display:flex;gap:10px 22px;flex-wrap:wrap;align-items:flex-end}
-.rv .act-group{display:flex;flex-direction:column;gap:5px}
-.rv .act-group+.act-group{padding-left:22px;border-left:1px solid var(--border)}
-.rv .act-label{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
-.rv .act-btns{display:flex;gap:6px;flex-wrap:wrap}
+.rv .detail-head{display:flex;flex-direction:column;gap:14px;margin-bottom:18px}
+.rv .detail-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:stretch}
+.rv .act-group{display:flex;flex-direction:column;gap:8px;padding:10px 12px 12px;background:#fff;border:1px solid var(--border);border-radius:12px}
+.rv .act-label{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}
+.rv .act-btns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.rv .act-btns button{padding:7px 13px;font-size:12.5px;line-height:1.3}
 .rv .btn-warn{padding:8px 16px;background:#fff;color:#C42F2F;border:1px solid #F8CACA;border-radius:8px;cursor:pointer;font-size:13px}
 .rv .btn-warn:hover{background:var(--accent-dim)}.rv .btn-warn:disabled{opacity:.5;cursor:not-allowed}
 .rv .btn-charge{padding:8px 16px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600}
 .rv .btn-charge:hover{background:#FDE9A6}.rv .btn-charge:disabled{opacity:.5;cursor:not-allowed}
-.rv .btn-cancelsub{padding:8px 16px;background:#fff;color:#C42F2F;border:1px solid #F8CACA;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600}
+.rv .btn-cancelsub{padding:8px 16px;background:#fff;color:#C42F2F;border:1px solid #F8CACA;border-radius:8px;cursor:pointer;font-size:13px}
 .rv .btn-cancelsub:hover{background:#FEF0F0}.rv .btn-cancelsub:disabled{opacity:.5;cursor:not-allowed}
 .rv .btn-danger{padding:8px 16px;background:#C42F2F;color:#fff;border:1px solid #C42F2F;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600}
 .rv .btn-danger:hover{background:#A82525}.rv .btn-danger:disabled{opacity:.5;cursor:not-allowed}
@@ -56,7 +56,6 @@ const ADMIN_CSS = `
 .rv .confirm-text{font-size:13px;line-height:1.5}
 @media (max-width:640px){
 .rv .detail-actions{width:100%;flex-direction:column;align-items:stretch;gap:14px}
-.rv .act-group+.act-group{padding-left:0;border-left:none;padding-top:12px;border-top:1px solid var(--border)}
 .rv .act-btns button{flex:1 1 auto;min-height:44px}
 .rv .tab{min-height:44px}
 .rv .audit-row{flex-wrap:wrap}
