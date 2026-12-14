@@ -2,7 +2,7 @@
 // y notas libres del cliente. Las contraseñas NO se guardan acá: solo el mail o usuario, el link y un comentario.
 import { looksLikeSecret } from "../secrets.js";
 
-export const PORTALS = ["Kiteprop", "Zonaprop", "Argenprop", "Mercado Libre", "Properati", "Otro"];
+export const PORTALS = ["Kiteprop", "Zonaprop", "Argenprop", "Mercado Libre", "Properati", "Inmuebles24", "Facebook", "Otro"];
 export const ACCESS_LIMITS = { portal: 60, login: 200, url: 300, notes: 1000, note: 2000 };
 
 const clean = (v) => String(v ?? "").trim();

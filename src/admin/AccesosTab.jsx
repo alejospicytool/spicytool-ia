@@ -35,7 +35,7 @@ function AccessDialog({ initial, busy, error, onSave, onClose }) {
       <Field label="Portal" error={errors.portal}>
         <select className="inp" value={f.portal} onChange={set("portal")}>{PORTALS.map((p) => <option key={p} value={p}>{p}</option>)}</select>
       </Field>
-      {f.portal === "Otro" && <Field label="Nombre del portal"><input className="inp" maxLength={ACCESS_LIMITS.portal} value={f.otherPortal} onChange={set("otherPortal")} placeholder="Por ejemplo, Inmuebles24" /></Field>}
+      {f.portal === "Otro" && <Field label="Nombre del portal"><input className="inp" maxLength={ACCESS_LIMITS.portal} value={f.otherPortal} onChange={set("otherPortal")} placeholder="Por ejemplo, Instagram" /></Field>}
       <Field label="Mail o usuario con el que se entra" error={errors.login}><input className="inp" maxLength={ACCESS_LIMITS.login} value={f.login} onChange={set("login")} placeholder="ventas@inmobiliaria.com" autoComplete="off" /></Field>
       <Field label="Link de ingreso (opcional)" error={errors.url}><input className="inp" maxLength={ACCESS_LIMITS.url} value={f.url} onChange={set("url")} placeholder="https://…" autoComplete="off" /></Field>
       <Field label="Comentario (opcional)" error={errors.notes} hint="Por ejemplo quién lo maneja, si la cuenta es de la inmobiliaria o del dueño, cómo se recupera el acceso.">

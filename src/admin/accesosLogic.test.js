@@ -19,7 +19,7 @@ describe("buildAccessPayload", () => {
     expect(buildAccessPayload(base)).toEqual({ ok: true, value: { kind: "acceso", portal: "Zonaprop", login: "ventas@inmo.com", url: null, notes: null } });
   });
   it("con 'Otro' usa el nombre escrito", () => {
-    expect(buildAccessPayload({ ...base, portal: "Otro", otherPortal: " Inmuebles24 " }).value.portal).toBe("Inmuebles24");
+    expect(buildAccessPayload({ ...base, portal: "Otro", otherPortal: " Instagram " }).value.portal).toBe("Instagram");
     expect(buildAccessPayload({ ...base, portal: "Otro", otherPortal: " " }).errors.portal).toMatch(/nombre del portal/);
   });
   it("pide el portal", () => expect(buildAccessPayload({ ...base, portal: "" }).errors.portal).toMatch(/Elegí/));
@@ -56,13 +56,13 @@ describe("contraseñas", () => {
 describe("formularios y orden", () => {
   it("edita un portal conocido o uno propio", () => {
     expect(formFromAccess({ portal: "Argenprop", login: "a@b.com", url: null, notes: null })).toEqual({ portal: "Argenprop", otherPortal: "", login: "a@b.com", url: "", notes: "" });
-    expect(formFromAccess({ portal: "Inmuebles24", login: null, url: "https://x.com", notes: "n" })).toEqual({ portal: "Otro", otherPortal: "Inmuebles24", login: "", url: "https://x.com", notes: "n" });
+    expect(formFromAccess({ portal: "Instagram", login: null, url: "https://x.com", notes: "n" })).toEqual({ portal: "Otro", otherPortal: "Instagram", login: "", url: "https://x.com", notes: "n" });
   });
   it("el formulario vacío arranca en Kiteprop", () => expect(emptyAccessForm().portal).toBe("Kiteprop"));
   it("separa accesos y notas y ordena", () => {
     const rows = [
       { id: 1, kind: "acceso", portal: "Mercado Libre", created_at: "2026-12-01" }, { id: 2, kind: "nota", created_at: "2026-12-01" },
-      { id: 3, kind: "acceso", portal: "Inmuebles24", created_at: "2026-12-02" }, { id: 4, kind: "acceso", portal: "Kiteprop", created_at: "2026-12-03" },
+      { id: 3, kind: "acceso", portal: "Instagram", created_at: "2026-12-02" }, { id: 4, kind: "acceso", portal: "Kiteprop", created_at: "2026-12-03" },
       { id: 5, kind: "nota", created_at: "2026-12-05" }, { id: 6, kind: "acceso", portal: "Kiteprop", created_at: "2026-12-02" },
     ];
     const { accesses, notes } = splitRows(rows);
