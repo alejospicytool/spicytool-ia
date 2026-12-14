@@ -2945,7 +2945,7 @@ function TaskClientField({ task, followup, canEdit, onSave, onOpen }) {
   if (!canEdit) return <div style={{ fontSize:13,color:"#aaa",marginTop:4 }}>Sin cliente</div>;
   return (
     <div>
-      <ClientPicker onlyList value={text} companyId={cid} followup={followup} placeholder="Sin cliente: buscá uno de la cartera (opcional)"
+      <ClientPicker onlyList includeBaja value={text} companyId={cid} followup={followup} placeholder="Sin cliente: buscá uno de la cartera (opcional)"
         linkedHint="Cliente de la cartera"
         onChange={(n,c)=>{ setText(n); setCid(c); }} onCommit={(n,c)=>{ if (c) { onSave(taskClientPatch(n,c)); setEditing(false); setText(""); setCid(null); } }}/>
       {editing && <button type="button" className="spicy-btn-secondary" style={{ padding:"2px 9px",fontSize:11,marginTop:6 }} onClick={()=>setEditing(false)}>Cancelar</button>}
@@ -4137,7 +4137,7 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
             </label>
 
             <div style={{ fontSize:12,color:"#666",fontWeight:500 }}>Cliente <span style={{ color:"#aaa",fontWeight:400 }}>(opcional)</span>
-              <ClientPicker onlyList value={form.client_name} companyId={form.client_company_id} followup={followup} placeholder="Buscá un cliente de la cartera"
+              <ClientPicker onlyList includeBaja value={form.client_name} companyId={form.client_company_id} followup={followup} placeholder="Buscá un cliente de la cartera"
                 linkedHint="La tarea queda vinculada a su ficha" onChange={(n,c)=>setForm(f=>({...f,client_name:n,client_company_id:c}))}/>
             </div>
 

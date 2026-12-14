@@ -5,11 +5,12 @@ import { clientOptions } from "./cliente360Logic.js";
 
 // value = texto del cliente · companyId = cuenta elegida de la lista (o null si es texto libre)
 // onlyList: solo se puede elegir un cliente de la cartera (lo escrito sirve para buscar y, si no se elige nada, se borra al salir del campo). Es lo que usan las tareas.
+// includeBaja: también aparecen los clientes dados de baja de la cartera (marcados "de baja").
 // onChange(name, companyId) en cada cambio · onCommit(name, companyId) al elegir de la lista o al salir del campo (para guardar en un ticket ya creado)
-export default function ClientPicker({ value, companyId, followup, onChange, onCommit, autoFocus = false, placeholder = "Buscá un cliente o escribí un nombre", onlyList = false, linkedHint = "Cliente de la cartera: el ticket queda vinculado a su ficha" }) {
+export default function ClientPicker({ value, companyId, followup, onChange, onCommit, autoFocus = false, placeholder = "Buscá un cliente o escribí un nombre", onlyList = false, includeBaja = false, linkedHint = "Cliente de la cartera: el ticket queda vinculado a su ficha" }) {
   const [open, setOpen] = useState(false);
   const closeTimer = useRef(null);
-  const opts = clientOptions(followup, companyId ? "" : value);
+  const opts = clientOptions(followup, companyId ? "" : value, 8, includeBaja);
   const text = String(value || "").trim();
   const exact = opts.some((o) => String(o.company_name).trim().toLowerCase() === text.toLowerCase());
 
@@ -37,7 +38,7 @@ export default function ClientPicker({ value, companyId, followup, onChange, onC
           {opts.map((o) => (
             <button type="button" role="option" key={o.company_id} onMouseDown={(e) => { e.preventDefault(); pick(o); }} style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 10px", border: "none", borderBottom: "1px solid #F3F3F3", background: "white", cursor: "pointer", fontFamily: "inherit" }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: "#111" }}>{o.company_name}</div>
-              <div style={{ fontSize: 11, color: "#888" }}>{[o.contact_name, o.contact_email].filter(Boolean).join(" · ") || "cliente de la cartera"}</div>
+              <div style={{ fontSize: 11, color: "#888" }}>{[o.baja_en ? "de baja" : "", o.contact_name, o.contact_email].filter(Boolean).join(" · ") || "cliente de la cartera"}</div>
             </button>
           ))}
           {!onlyList && text && !exact && (

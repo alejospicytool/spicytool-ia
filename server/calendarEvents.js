@@ -48,10 +48,14 @@ export function taskEvent(task, { appUrl, hasLink = false, today = null } = {}) 
   const overdue = !done && task.priority === "Alta" && !!today && ISO_RE.test(today) && end < today;
   const dueDay = end;
   if (overdue) end = today;
+  // Con cliente: va en el título ("Tarea · Cliente: título") y en la descripción. Si el título ya nombra al cliente (las de Seguimiento: "Seguimiento: Cliente") no se repite.
+  const cliente = String(task.company_name || "").trim();
+  const titulo = task.title || "Sin título";
+  const enTitulo = !cliente || titulo.toLowerCase().includes(cliente.toLowerCase());
   return base({
     key: "task:" + task.id,
-    summary: `${done ? "✓ " : overdue ? "Vencida · " : ""}Tarea: ${clip(task.title || "Sin título", 150)}`,
-    lines: [overdue ? `Venció el ${fmtDM(dueDay)}` : "", task.priority ? `Prioridad: ${task.priority}` : "", task.stage ? `Etapa: ${task.stage}` : "", task.description ? clip(task.description, 600) : ""],
+    summary: `${done ? "✓ " : overdue ? "Vencida · " : ""}Tarea${enTitulo ? "" : ` · ${clip(cliente, 60)}`}: ${clip(titulo, 150)}`,
+    lines: [overdue ? `Venció el ${fmtDM(dueDay)}` : "", cliente ? `Cliente: ${clip(cliente, 120)}` : "", task.priority ? `Prioridad: ${task.priority}` : "", task.stage ? `Etapa: ${task.stage}` : "", task.description ? clip(task.description, 600) : ""],
     url: link(appUrl, "task", task.id), start: task.start_date, end, colorId: overdue ? "11" : done ? "8" : (PRIO_COLOR[task.priority] || "5"),
   });
 }

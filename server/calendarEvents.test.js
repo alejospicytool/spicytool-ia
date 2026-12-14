@@ -27,6 +27,18 @@ describe("taskEvent", () => {
     expect(e.transparency).toBe("transparent");
     expect(e.colorId).toBe("11");
   });
+  it("con cliente: va en el título y en la descripción; sin cliente queda igual que siempre", () => {
+    const e = taskEvent(task({ company_name: "Inmobiliaria Sol" }), { appUrl: APP });
+    expect(e.summary).toBe("Tarea · Inmobiliaria Sol: Armar portfolio");
+    expect(e.description.split("\n")[0]).toBe("Cliente: Inmobiliaria Sol");
+    expect(taskEvent(task({ company_name: null }), { appUrl: APP }).summary).toBe("Tarea: Armar portfolio");
+    expect(taskEvent(task({ company_name: null }), { appUrl: APP }).description).not.toContain("Cliente:");
+  });
+  it("si el título ya nombra al cliente (tareas de Seguimiento) no lo repite en el título", () => {
+    const e = taskEvent(task({ title: "Seguimiento: Inmobiliaria Sol", company_name: "Inmobiliaria Sol" }), { appUrl: APP });
+    expect(e.summary).toBe("Tarea: Seguimiento: Inmobiliaria Sol");
+    expect(e.description).toContain("Cliente: Inmobiliaria Sol");
+  });
   it("una tarea de un solo día termina al día siguiente (así lo pide Google)", () => {
     expect(taskEvent(task({ start_date: "2026-12-01", end_date: "2026-12-01" }), { appUrl: APP }).end).toEqual({ date: "2026-12-02" });
   });

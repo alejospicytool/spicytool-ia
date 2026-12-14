@@ -39,7 +39,7 @@ export function makeCalendarStore({ serviceKey, url = SUPABASE_URL, fetchImpl = 
     deleteLink: (l) => rest("DELETE", `calendar_links?entity_type=eq.${enc(l.entityType)}&entity_id=eq.${enc(l.entityId)}&user_id=eq.${enc(l.userId)}`),
 
     // Lo que se agenda
-    async listTasks() { return (await rest("GET", "tasks?select=id,title,start_date,end_date,priority,stage,description")) || []; },
+    async listTasks() { return (await rest("GET", "tasks?select=id,title,start_date,end_date,priority,stage,description,company_name")) || []; },
     async listTaskAssignees() { return (await rest("GET", "entity_assignees?select=entity_id,user_id&entity_type=eq.task")) || []; },
     async listOnboarding() { return (await rest("GET", "onboarding?select=id,client_name,etapa_actual,proximo_paso,proximo_paso_fecha,proximo_paso_quien&proximo_paso=not.is.null")) || []; },
     async listCrmTasks() { return ((await rest("GET", "crm_tasks?select=id,data")) || []).map((r) => r.data); },

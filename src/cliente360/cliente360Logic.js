@@ -126,9 +126,10 @@ export const stageName = (stages, id) => ((stages || []).find((s) => s.id === id
 
 // ── Selector de cliente (al crear o editar un ticket) ───────────────────────────────────────────────────────────────────
 // Clientes de la cartera de Seguimiento que coinciden con lo escrito (empresa, dueño o email), sin los dados de baja. Sin texto: los primeros por nombre.
-export function clientOptions(followup, query, limit = 8) {
+// withBaja: también los dados de baja de la cartera (las tareas pueden ser, por ejemplo, para recuperar a un cliente que se fue).
+export function clientOptions(followup, query, limit = 8, withBaja = false) {
   const q = fold(query).trim();
-  const rows = (followup || []).filter((r) => !r.baja_en);
+  const rows = (followup || []).filter((r) => withBaja || !r.baja_en);
   const byName = (a, b) => String(a.company_name || "").localeCompare(String(b.company_name || ""), "es", { sensitivity: "base" });
   if (!q) return [...rows].sort(byName).slice(0, limit);
   const hit = (r) => [r.company_name, r.contact_name, r.contact_email].some((v) => fold(v).includes(q));

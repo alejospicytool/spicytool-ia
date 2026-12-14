@@ -206,3 +206,13 @@ describe("filtro de tareas por cliente", () => {
     expect(filterTasksByClient(t, "nada")).toEqual([]);
   });
 });
+
+describe("clientOptions con clientes de baja", () => {
+  const rows = [{ company_id: "a", company_name: "Activa SA" }, { company_id: "b", company_name: "Baja SRL", baja_en: "2026-11-27" }];
+  it("por defecto no ofrece a los de baja (tickets); con withBaja sí (tareas)", () => {
+    expect(clientOptions(rows, "").map((o) => o.company_id)).toEqual(["a"]);
+    expect(clientOptions(rows, "", 8, true).map((o) => o.company_id)).toEqual(["a", "b"]);
+    expect(clientOptions(rows, "baja", 8, true).map((o) => o.company_id)).toEqual(["b"]);
+    expect(clientOptions(rows, "baja")).toEqual([]);
+  });
+});
