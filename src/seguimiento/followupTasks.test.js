@@ -24,7 +24,7 @@ describe("crear", () => {
     const { create } = plan([row()]); // último toque 23/11 + 7 = 30/11
     expect(create).toHaveLength(1);
     expect(create[0].assigneeId).toBe("u-tic");
-    expect(create[0].task).toMatchObject({ id: "fu_c1_2026-11-30", title: "Seguimiento: Inmobiliaria Sol", start_date: HOY, end_date: HOY, priority: "Media", stage: "Sin Empezar", source: "followup", source_ref: "c1:2026-11-30" });
+    expect(create[0].task).toMatchObject({ id: "fu_c1_2026-11-30", title: "Seguimiento: Inmobiliaria Sol", start_date: HOY, end_date: HOY, priority: "Media", stage: "Sin Empezar", source: "followup", source_ref: "c1:2026-11-30", company_id: "c1", company_name: "Inmobiliaria Sol" });
     expect(create[0].task.description).toContain("Le toca contacto hoy");
   });
   it("si ya se pasó crea UNA sola, para hoy, y cuenta el atraso en la descripción", () => {

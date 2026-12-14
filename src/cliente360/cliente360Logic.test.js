@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { companyOfRevCustomer, revCustomersSummary, autoRevCustomers, stripeKeyOf, nameTokens, nameScore, suggestRevCustomers, suggestDeals, suggestTicketClients, dealIdsOfCompany, ticketsOfCompany, ticketsOpen, totalMrr, subLine, subStatusInfo, stageName, refsOf, linkOf, clientOptions, linkStatus, companyOfTicketName } from "./cliente360Logic.js";
+import { companyOfRevCustomer, revCustomersSummary, autoRevCustomers, stripeKeyOf, nameTokens, nameScore, suggestRevCustomers, suggestDeals, suggestTicketClients, dealIdsOfCompany, ticketsOfCompany, ticketsOpen, totalMrr, subLine, subStatusInfo, stageName, refsOf, linkOf, clientOptions, linkStatus, companyOfTicketName, taskClientPatch, tasksOfCompany, sortCompanyTasks } from "./cliente360Logic.js";
 
 const co = { company_id: "c1", company_name: "Terra Pueblo Inmobiliaria", contact_name: "Marcos Gil", contact_email: "marcos@terra.com", contact_phone: "+54 9 351 555-0000" };
 
@@ -164,5 +164,28 @@ describe("cuenta de Spicytool de un cliente de Métricas", () => {
   it("revCustomersSummary cuenta automáticos, a mano y sin cuenta", () => {
     expect(revCustomersSummary(["stripe:cus_1", "stripe:cus_2", "manual:x", "stripe:cus_7", "manual:y"], stripe, manual)).toEqual({ auto: 2, manual: 1, sin: 2 });
     expect(revCustomersSummary(null, null, null)).toEqual({ auto: 0, manual: 0, sin: 0 });
+  });
+});
+
+describe("tareas con cliente", () => {
+  it("arma el cambio: las dos columnas juntas o las dos vacías", () => {
+    expect(taskClientPatch(" Sol ", 12)).toEqual({ company_id: "12", company_name: "Sol" });
+    expect(taskClientPatch("", null)).toEqual({ company_id: null, company_name: null });
+    expect(taskClientPatch("Sol", null)).toEqual({ company_id: null, company_name: null });
+    expect(taskClientPatch("  ", "c1")).toEqual({ company_id: null, company_name: null });
+  });
+  it("separa las tareas de un cliente y las ordena", () => {
+    const t = [
+      { id: 1, company_id: "c1", stage: "Finalizado", end_date: "2026-12-01", title: "a" },
+      { id: 2, company_id: "c1", stage: "En Curso", end_date: "2026-12-20", title: "b" },
+      { id: 3, company_id: "c2", stage: "En Curso", end_date: "2026-12-05", title: "c" },
+      { id: 4, company_id: "c1", stage: "Sin Empezar", end_date: "2026-12-10", title: "d" },
+      { id: 5, company_id: null, stage: "Sin Empezar", end_date: "2026-12-10", title: "e" },
+      { id: 6, company_id: "c1", stage: "Archivado", end_date: "2026-12-08", title: "f" },
+    ];
+    expect(tasksOfCompany(t, "c1").map((x) => x.id)).toEqual([1, 2, 4, 6]);
+    expect(sortCompanyTasks(tasksOfCompany(t, "c1")).map((x) => x.id)).toEqual([4, 2, 6, 1]);
+    expect(tasksOfCompany(t, null)).toEqual([]);
+    expect(tasksOfCompany(t, "zzz")).toEqual([]);
   });
 });

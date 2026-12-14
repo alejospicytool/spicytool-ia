@@ -72,6 +72,7 @@ export function planFollowupTasks({ rows = [], tasks = [], assignees = {}, today
         start_date: today, end_date: today,
         priority: row.semaforo === "rojo" ? "Alta" : "Media", stage: "Sin Empezar",
         description: followupTaskText(row, due, today), source: FOLLOWUP_SOURCE, source_ref: ref,
+        company_id: String(row.company_id), company_name: row.company_name,
       },
     });
   }

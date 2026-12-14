@@ -1,5 +1,5 @@
 // Ficha 360 del cliente: todo lo que sabemos de una cuenta de Spicytool en un solo panel.
-// Resumen (cuenta y WhatsApp, en vivo desde Spicytool), Seguimiento, Pagos (Métricas), Comercial (CRM y onboarding) y Tickets.
+// Resumen (cuenta y WhatsApp, en vivo desde Spicytool), Seguimiento, Pagos (Métricas), Comercial (CRM y onboarding), Tickets y Tareas.
 // El eje es el id de la cuenta de Spicytool. Lo que no se une solo (pagos, deals, tickets) se sugiere y una persona lo confirma una vez (client_links).
 import { useEffect, useMemo, useState } from "react";
 import { askConfirm } from "../confirmStore.js";
@@ -10,7 +10,7 @@ import { ToqueDialog, RespuestaDialog } from "../seguimiento/SeguimientoApp.jsx"
 import { semaforoInfo, proximoToque, estadoToque, fmtFecha, resultadoInfo, canalLabel, whatsappLink, diasDesde, respuestaTexto } from "../seguimiento/seguimientoLogic.js";
 import { baDateISO } from "../timeTracking.js";
 import { nextCharge, chargeText } from "../revenue/proximoCobro.js";
-import { suggestRevCustomers, autoRevCustomers, suggestDeals, suggestTicketClients, refsOf, linkOf, dealIdsOfCompany, ticketsOfCompany, ticketsOpen, totalMrr, subStatusInfo, subLine, stageName } from "./cliente360Logic.js";
+import { suggestRevCustomers, autoRevCustomers, suggestDeals, suggestTicketClients, refsOf, linkOf, dealIdsOfCompany, ticketsOfCompany, ticketsOpen, totalMrr, subStatusInfo, subLine, stageName, tasksOfCompany, sortCompanyTasks, taskIsOpen } from "./cliente360Logic.js";
 
 const RED = "#EF3E3E";
 const rid = (p) => `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -79,7 +79,7 @@ function CopyId({ label, value }) {
   );
 }
 
-export default function Cliente360({ sb, companyId, followup, onboarding, tickets, allUsers, me, isAdmin, canWrite, canSearchSpicy, canSeeMetrics, onClose, onRefresh, onGoSeguimiento, onGoOnboarding, onOpenAdmin }) {
+export default function Cliente360({ sb, companyId, followup, onboarding, tickets, tasks = [], taskAssignees = [], onOpenTask, allUsers, me, isAdmin, canWrite, canSearchSpicy, canSeeMetrics, onClose, onRefresh, onGoSeguimiento, onGoOnboarding, onOpenAdmin }) {
   const today = baDateISO();
   const [tab, setTab] = useState("resumen");
   const [toque, setToque] = useState(false);
@@ -124,6 +124,8 @@ export default function Cliente360({ sb, companyId, followup, onboarding, ticket
   const myOnb = onboarding.filter((o) => o.spicy_company_id === companyId);
   const myTickets = useMemo(() => ticketsOfCompany(tickets, L, companyId), [tickets, L, companyId]);
   const openTickets = ticketsOpen(myTickets);
+  const myTasks = useMemo(() => sortCompanyTasks(tasksOfCompany(tasks, companyId)), [tasks, companyId]);
+  const openTasks = myTasks.filter(taskIsOpen);
   // Pagos: los que se unen solos por el cliente de Stripe de la cuenta (necesita los datos de Spicytool) + los vinculados a mano.
   const autoRev = autoRevCustomers(spicyUsers, companyId, rev.data);
   const autoKeys = autoRev.map((x) => x.customer.key);
@@ -158,7 +160,7 @@ export default function Cliente360({ sb, companyId, followup, onboarding, ticket
   const sem = row ? semaforoInfo(row.semaforo) : null;
   const prox = row ? proximoToque(row) : null, est = row ? estadoToque(row, today) : null;
   const wa = whatsappLink((row && row.contact_phone) || (company && company.phoneNumber));
-  const tabs = [["resumen", "Resumen"], ["seguimiento", "Seguimiento"], ["pagos", "Pagos"], ["comercial", "Comercial"], ["tickets", `Tickets${openTickets.length ? ` · ${openTickets.length}` : ""}`]];
+  const tabs = [["resumen", "Resumen"], ["seguimiento", "Seguimiento"], ["pagos", "Pagos"], ["comercial", "Comercial"], ["tickets", `Tickets${openTickets.length ? ` · ${openTickets.length}` : ""}`], ["tareas", `Tareas${openTasks.length ? ` · ${openTasks.length}` : ""}`]];
   const tile = (label, value, sub) => <div style={{ flex: "1 1 130px", background: "#F7F7F8", borderRadius: 10, padding: "10px 12px" }}><div style={{ fontSize: 11, color: "#999" }}>{label}</div><div style={{ fontSize: 16, fontWeight: 700, color: "#111", marginTop: 2 }}>{value}</div>{sub && <div style={{ fontSize: 11, color: "#aaa" }}>{sub}</div>}</div>;
   const mrrLinked = totalMrr(linkedCustomers);
 
@@ -195,6 +197,7 @@ export default function Cliente360({ sb, companyId, followup, onboarding, ticket
               {tile("Último contacto", row && row.ultimo_toque ? (diasDesde(row.ultimo_toque, today) === 0 ? "Hoy" : `Hace ${diasDesde(row.ultimo_toque, today)} d`) : "Sin contactos", row && row.sin_respuesta >= 1 ? `${row.sin_respuesta} sin respuesta` : null)}
               {tile("Próximo contacto", est === "baja" ? "De baja" : prox ? fmtFecha(prox) : "—", est === "vencido" ? "Atrasado" : null)}
               {tile("Tickets abiertos", openTickets.length, `${myTickets.length} en total`)}
+              {tile("Tareas abiertas", openTasks.length, `${myTasks.length} en total`)}
               {tile("Pagos vinculados (MRR)", linkedCustomers.length ? money(mrrLinked) : "—", rev.data ? `${linkedCustomers.length} cliente${linkedCustomers.length === 1 ? "" : "s"}` : "ver pestaña Pagos")}
               {tile("Onboarding", myOnb[0] ? myOnb[0].etapa_actual : "—", myOnb[0] ? myOnb[0].estado_de_pago : "sin vincular")}
             </div>
@@ -301,6 +304,25 @@ export default function Cliente360({ sb, companyId, followup, onboarding, ticket
                   <Chip tone={ticketsOpen([t]).length ? "amber" : "green"}>{t.status}</Chip><b style={{ overflowWrap: "anywhere" }}>{t.title || String(t.message || "").slice(0, 70) || "Sin título"}</b><span style={{ color: "#999" }}>{t.category}{t.priority ? ` · ${t.priority}` : ""} · {fmtFecha(String(t.created_at).slice(0, 10))}</span>
                 </div>))}
                 {myTickets.length > 15 && <Empty>… y {myTickets.length - 15} más.</Empty>}
+              </div>
+            )}
+          </Section>
+        )}
+
+        {tab === "tareas" && (
+          <Section title="Tareas de este cliente" sub={`${openTasks.length} abiertas · ${myTasks.length} en total`}>
+            {myTasks.length === 0 ? <Empty>Todavía no hay tareas con este cliente. Al crear una tarea (sección Tareas) podés elegirlo en el campo «Cliente».</Empty> : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>{myTasks.slice(0, 30).map((t) => {
+                const who = taskAssignees.filter((a) => a.entity_type === "task" && a.entity_id === t.id).map((a) => (allUsers || []).find((u) => u.user_id === a.user_id)).filter(Boolean).map((u) => (u.first_name || u.last_name) ? `${u.first_name || ""} ${u.last_name || ""}`.trim() : u.email);
+                return (
+                  <div key={t.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 13, borderBottom: "1px solid #F3F3F3", padding: "6px 0" }}>
+                    <Chip tone={taskIsOpen(t) ? (t.priority === "Alta" ? "red" : "amber") : "green"}>{t.stage}</Chip>
+                    {onOpenTask ? <button type="button" onClick={() => onOpenTask(t.id)} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 700, color: "#111", textAlign: "left", overflowWrap: "anywhere" }}>{t.title}</button> : <b style={{ overflowWrap: "anywhere" }}>{t.title}</b>}
+                    <span style={{ color: "#999" }}>{t.priority} · {t.start_date === t.end_date ? fmtFecha(t.end_date) : `${fmtFecha(t.start_date)} → ${fmtFecha(t.end_date)}`}{who.length ? ` · ${who.join(", ")}` : " · sin asignar"}</span>
+                  </div>
+                );
+              })}
+                {myTasks.length > 30 && <Empty>… y {myTasks.length - 30} más.</Empty>}
               </div>
             )}
           </Section>

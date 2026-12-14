@@ -19,7 +19,7 @@ import SeguimientoApp from "./seguimiento/SeguimientoApp.jsx";
 import IdeasApp from "./ideas/IdeasApp.jsx";
 import Cliente360 from "./cliente360/Cliente360.jsx";
 import ClientPicker from "./cliente360/ClientPicker.jsx";
-import { linkStatus, companyOfTicketName } from "./cliente360/cliente360Logic.js";
+import { linkStatus, companyOfTicketName, taskClientPatch } from "./cliente360/cliente360Logic.js";
 import { resumen as seguimientoResumen } from "./seguimiento/seguimientoLogic.js";
 import { configureAdminApi, probeAdminApi, listCompanies } from "./admin/adminApi.js";
 import ErrorBoundary from "./ErrorBoundary.jsx";
@@ -2926,6 +2926,33 @@ function NoMineHint({ show, text, total, onAll }) {
 // Id local para filas nuevas (fuera de los componentes para no llamar a Date.now/Math.random al renderizar).
 const newLocalId = (prefix) => prefix+"_"+Date.now()+"_"+Math.random().toString(36).slice(2,6);
 
+// Cliente (opcional) de una tarea ya creada: elegir de la cartera, ver su ficha o quitarlo. Sin cliente = tarea interna.
+function TaskClientField({ task, followup, canEdit, onSave, onOpen }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [cid, setCid] = useState(null);
+  const has = !!task.company_id;
+  if (has && !editing) {
+    return (
+      <div style={{ display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginTop:4 }}>
+        <span style={{ fontSize:13,fontWeight:600,color:"#111",background:"#EDFAF3",border:"1px solid #BFE9D2",borderRadius:6,padding:"4px 10px" }}>🏢 {task.company_name}</span>
+        {onOpen && <button type="button" className="spicy-btn-secondary" style={{ padding:"2px 9px",fontSize:11 }} onClick={()=>onOpen(task.company_id)}>Ver ficha</button>}
+        {canEdit && <button type="button" className="spicy-btn-secondary" style={{ padding:"2px 9px",fontSize:11 }} onClick={()=>{ setText(""); setCid(null); setEditing(true); }}>Cambiar</button>}
+        {canEdit && <button type="button" className="spicy-btn-secondary" style={{ padding:"2px 9px",fontSize:11 }} onClick={()=>onSave(taskClientPatch("",null))}>Quitar</button>}
+      </div>
+    );
+  }
+  if (!canEdit) return <div style={{ fontSize:13,color:"#aaa",marginTop:4 }}>Sin cliente</div>;
+  return (
+    <div>
+      <ClientPicker onlyList value={text} companyId={cid} followup={followup} placeholder="Sin cliente: buscá uno de la cartera (opcional)"
+        linkedHint="Cliente de la cartera"
+        onChange={(n,c)=>{ setText(n); setCid(c); }} onCommit={(n,c)=>{ if (c) { onSave(taskClientPatch(n,c)); setEditing(false); setText(""); setCid(null); } }}/>
+      {editing && <button type="button" className="spicy-btn-secondary" style={{ padding:"2px 9px",fontSize:11,marginTop:6 }} onClick={()=>setEditing(false)}>Cancelar</button>}
+    </div>
+  );
+}
+
 // Cliente de un ticket ya creado: elegir de la cartera (queda vinculado a su ficha 360) o escribir un nombre a mano.
 function TicketClientField({ ticket, followup, links, onSave }) {
   const [text, setText] = useState(ticket.client_name || "");
@@ -3817,10 +3844,10 @@ function DevsMetricsView({ tickets, ticketHistory, devTasks, devTaskHistory, ass
 }
 
 // ── Tasks View (Kanban + Calendario) ────────────────────────────────────────
-function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks, currentUserEmail, currentUserId, onRefresh, openId, onOpenHandled, setView }) {
+function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks, currentUserEmail, currentUserId, onRefresh, openId, onOpenHandled, setView, followup=[], onOpenCliente }) {
   const { canWriteOps: canCreate, canDeleteOps: canRemove } = useContext(RoleContext);
   const todayISO = new Date().toISOString().split("T")[0];
-  const emptyForm = () => ({ title:"", start_date:todayISO, end_date:todayISO, assigneeIds:currentUserId?[currentUserId]:[], priority:"Media", description:"" }); // quien crea la tarea queda como responsable
+  const emptyForm = () => ({ title:"", start_date:todayISO, end_date:todayISO, assigneeIds:currentUserId?[currentUserId]:[], priority:"Media", description:"", client_name:"", client_company_id:null }); // quien crea la tarea queda como responsable; el cliente es opcional
 
   const [mode, setMode] = useState("kanban"); // 'kanban' | 'calendar'
   const [undo, setUndo] = useState(null);     // última tarea finalizada con el botón rápido: { id, title, prev } (para poder deshacer)
@@ -3871,6 +3898,7 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
       priority: form.priority,
       stage: "Sin Empezar",
       description: form.description.trim() || null,
+      ...taskClientPatch(form.client_name, form.client_company_id),
     });
     if (form.assigneeIds.length) {
       const by = await actorId();
@@ -4013,6 +4041,7 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
                         <span className={prioClass(t.priority)}>{t.priority}</span>
                       </div>
                       <div style={{ fontSize:11,color:"#999",marginBottom:4 }}>{fmtRange(t)}</div>
+                      {t.company_name && <div title={`Cliente: ${t.company_name}`} style={{ fontSize:11,color:"#2B4C8C",background:"#EEF4FF",borderRadius:5,padding:"1px 6px",marginBottom:4,display:"inline-block",maxWidth:"100%",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",verticalAlign:"top" }}>🏢 {t.company_name}</div>}
                       <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:6 }}>
                         <div style={{ display:"flex",gap:4 }}>
                           {assigneesFor(t.id).map(u=><Avatar key={u.user_id} name={userDisplayName(u)} size={20}/>)}
@@ -4093,6 +4122,11 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
               </div>
             </label>
 
+            <div style={{ fontSize:12,color:"#666",fontWeight:500 }}>Cliente <span style={{ color:"#aaa",fontWeight:400 }}>(opcional)</span>
+              <ClientPicker onlyList value={form.client_name} companyId={form.client_company_id} followup={followup} placeholder="Buscá un cliente de la cartera"
+                linkedHint="La tarea queda vinculada a su ficha" onChange={(n,c)=>setForm(f=>({...f,client_name:n,client_company_id:c}))}/>
+            </div>
+
             <label style={{ fontSize:12,color:"#666",fontWeight:500,flex:1 }}>Prioridad
               <select className="spicy-select" value={form.priority} onChange={e=>setForm(f=>({...f,priority:e.target.value}))} style={{ width:"100%",marginTop:4 }}>
                 {TICKET_PRIORITIES.map(p=><option key={p} value={p}>{p}</option>)}
@@ -4163,6 +4197,11 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
                   {TICKET_PRIORITIES.map(p=><option key={p} value={p}>{p}</option>)}
                 </select>
               </label>
+            </div>
+
+            <div>
+              <div style={{ fontSize:12,color:"#666",fontWeight:500 }}>Cliente <span style={{ color:"#aaa",fontWeight:400 }}>(opcional)</span></div>
+              <TaskClientField key={detail.id+":"+(detail.company_id||"")} task={detail} followup={followup} canEdit={canCreate} onOpen={onOpenCliente?(id)=>{ setDetail(null); onOpenCliente(id); }:undefined} onSave={(patch)=>updateTask(detail,patch)}/>
             </div>
 
             <div>
@@ -6589,7 +6628,7 @@ export default function SpicyFinanzas() {
       {view==="inicio"&&<InicioView myOpenTickets={myOpenTickets} myOpenDevTasks={myOpenDevTasks} myOpenTasks={myOpenTasks} ticketHistory={ticketStatusHistory} devTaskHistory={devTaskStatusHistory} comments={comments} currentUserEmail={session.user.email} canSeeOperaciones={canSeeSection("Operaciones")} canSeeDevs={canSeeSection("Devs")} setView={setView} followup={followup} meId={session.user.id} onboarding={onboarding} me={meUser} sb={sb} canSeeCrm={canSeeSection("CRM")} canSeeMetrics={canSeeSection("Métricas")} onOpenItem={openAgendaItem}/>}
       {view==="opsdash"&&<OperationsSummaryView tickets={tickets} tasks={tasks} statusHistory={ticketStatusHistory} assignees={entityAssignees} allUsers={allUsers} setView={setView}/>}
       {view==="tickets"&&<TicketsView tickets={tickets} statusHistory={ticketStatusHistory} allUsers={allUsers} currentUserEmail={session.user.email} currentUserId={session.user.id} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} devTasks={devTasks} setView={setView} onRefresh={loadAll} openId={pendingLink?.type==="ticket"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} followup={followup} clientLinks={clientLinks}/>}
-      {view==="tasks"&&<TasksView tasks={tasks} allUsers={allUsers} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} currentUserEmail={session.user.email} currentUserId={session.user.id} onRefresh={refreshAndSyncCalendar} openId={pendingLink?.type==="task"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} setView={setView}/>}
+      {view==="tasks"&&<TasksView tasks={tasks} allUsers={allUsers} assignees={entityAssignees} comments={comments} attachments={attachments} subtasks={subtasks} currentUserEmail={session.user.email} currentUserId={session.user.id} onRefresh={refreshAndSyncCalendar} openId={pendingLink?.type==="task"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} setView={setView} followup={followup} onOpenCliente={setCliente360Id}/>}
       {view==="organigrama"&&<OrganigramaView sb={sb} me={{ id:session.user.id }} isAdmin={isAdmin} allUsers={allUsers}/>}
       {view==="ideas"&&<IdeasApp openId={pendingLink?.type==="idea"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} sb={sb} ideas={ideas} votes={ideaVotes} images={ideaImages} devTasks={devTasks} allUsers={allUsers} me={{ id:session.user.id, email:session.user.email }}
         canTriage={canWriteOps(role)} canDelete={canDeleteOps(role)} canSeeDevs={canSeeSection("Devs")} onRefresh={loadAll}
@@ -6660,7 +6699,7 @@ export default function SpicyFinanzas() {
       )}
 
       </div>{/* end spicy-main */}
-    {cliente360Id&&<Cliente360 isAdmin={isAdmin} sb={sb} companyId={cliente360Id} followup={followup} onboarding={onboarding} tickets={tickets} allUsers={allUsers} me={{ id:session.user.id, email:session.user.email }}
+    {cliente360Id&&<Cliente360 isAdmin={isAdmin} sb={sb} companyId={cliente360Id} followup={followup} onboarding={onboarding} tickets={tickets} tasks={tasks} taskAssignees={entityAssignees} onOpenTask={(id)=>{ setCliente360Id(null); setPendingLink({ type:"task", id }); setView("tasks"); }} allUsers={allUsers} me={{ id:session.user.id, email:session.user.email }}
       canWrite={canWriteOps(role)} canSearchSpicy={canSeeSection("Admin Spicy")} canSeeMetrics={canSeeSection("Métricas")} onClose={()=>setCliente360Id(null)} onRefresh={refreshAfterFollowup}
       onGoSeguimiento={()=>{ setCliente360Id(null); setView("seguimiento"); }} onGoOnboarding={()=>{ setCliente360Id(null); setView("onboarding"); }}
       onOpenAdmin={(userId)=>{ setCliente360Id(null); setSpicyOpen({ id:userId, token:newLocalId("su") }); setView("adm_users"); }}/>}

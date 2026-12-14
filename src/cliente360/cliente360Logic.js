@@ -145,3 +145,16 @@ export function linkStatus(links, companyId, name) {
 }
 // La cuenta a la que está vinculado el nombre de cliente de un ticket (para mostrarlo ya vinculado al editar).
 export const companyOfTicketName = (links, name) => ((links || []).find((x) => x.kind === "ticket_client" && x.ref === String(name || "").trim()) || {}).company_id || null;
+
+// ── Tareas con cliente (opcional) ─────────────────────────────────────────────────────────────────────────────────────────
+// La tarea guarda company_id + company_name (las dos juntas o las dos vacías). Sin cliente = tarea interna.
+export const taskClientPatch = (name, companyId) => (companyId && String(name || "").trim() ? { company_id: String(companyId), company_name: String(name).trim() } : { company_id: null, company_name: null });
+export const TASK_CLOSED = ["Finalizado", "Archivado"];
+export const taskIsOpen = (t) => !!t && !TASK_CLOSED.includes(t.stage);
+export const tasksOfCompany = (tasks, companyId) => (tasks || []).filter((t) => companyId && t.company_id === String(companyId));
+// Abiertas primero (las que vencen antes, arriba) y después las cerradas (las más recientes, arriba).
+export function sortCompanyTasks(list) {
+  const open = list.filter(taskIsOpen).sort((a, b) => String(a.end_date).localeCompare(String(b.end_date)) || String(a.title).localeCompare(String(b.title), "es"));
+  const done = list.filter((t) => !taskIsOpen(t)).sort((a, b) => String(b.end_date).localeCompare(String(a.end_date)));
+  return [...open, ...done];
+}
