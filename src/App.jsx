@@ -7,6 +7,7 @@ import {
   baTimeToISO, formatTimeBA, formatDateBA, formatDateTimeBA, formatISODateShort, weekdayShort, estadoUI, liveSeconds,
   shouldSendHeartbeat, isIdleExpired, toCSV, DIAS_SEMANA, timeErrorMessage, buildResumenDraft, ENTIDAD_LABEL,
 } from "./timeTracking.js";
+import { looksLikeSecret } from "./secrets.js";
 import { entitySearch, buildEntityLink, parseEntityLink, clearedSearch, LINK_TARGETS } from "./deepLinks.js";
 import { dayBA, weekStartBA, closureEvents, scoreRequiredForStatus } from "./metricsLogic.js";
 import CrmApp from "./crm/CrmApp.jsx";
@@ -403,20 +404,6 @@ function linkifyText(text) {
   return parts;
 }
 
-// Detección básica de contraseñas/tokens/API keys en texto libre, para avisar
-// antes de guardar una nota (no bloquea, solo sugiere el gestor de contraseñas).
-const SECRET_PATTERNS = [
-  /\b(password|contraseñ?a|pass|pwd)\s*[:=]/i,
-  /\bsk_(live|test)_[A-Za-z0-9]{10,}/,
-  /\bAKIA[0-9A-Z]{16}/,
-  /\bEAAG[A-Za-z0-9]{20,}/,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}/,
-  /\b(api[_-]?key|apikey|secret|token)\s*[:=]\s*\S{8,}/i,
-  /\bBearer\s+[A-Za-z0-9\-_.]{20,}/,
-];
-function looksLikeSecret(text) {
-  return !!text && SECRET_PATTERNS.some(re=>re.test(text));
-}
 
 const FIBONACCI_SCALE = [
   { value: 1,  label: "trivial",   help: "cambio de config, texto, DNS, tarea administrativa" },
@@ -6619,7 +6606,7 @@ export default function SpicyFinanzas() {
       {view==="timeadmin"&&isAdmin&&<ControlJornadaView allUsers={allUsers}/>}
       {view==="crm"&&<CrmApp sb={sb} me={meUser} restricted={role==="vendedor"} openId={pendingLink?.type==="crm"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)}/>}
       {canSeeSection("Métricas")&&view.startsWith("metrics")&&<RevenueApp sb={sb} view={view} setView={setView} readOnly={!isAdmin} canSegment={canWriteOps(role)} canSpicy={canSeeSection("Admin Spicy")} onOpenFicha={setCliente360Id}/>}
-      {canSeeSection("Admin Spicy")&&view.startsWith("adm_")&&<AdminApp view={view} actor={session.user.email} crmSb={canSeeSection("CRM")?sb:null} openUser={spicyOpen} onOpenUserHandled={()=>setSpicyOpen(null)} onOpenFicha={canSeeSection("Operaciones")?setCliente360Id:null}/>}
+      {canSeeSection("Admin Spicy")&&view.startsWith("adm_")&&<AdminApp view={view} actor={session.user.email} crmSb={canSeeSection("CRM")?sb:null} accessSb={sb} openUser={spicyOpen} onOpenUserHandled={()=>setSpicyOpen(null)} onOpenFicha={canSeeSection("Operaciones")?setCliente360Id:null}/>}
       {view==="notes"&&<NotesView openId={pendingLink?.type==="note"?pendingLink.id:null} onOpenHandled={()=>setPendingLink(null)} notes={notes} allUsers={allUsers} currentUserId={session.user.id} currentUserEmail={session.user.email} isAdmin={isAdmin} onRefresh={loadAll}/>}
 
       {/* ADD */}

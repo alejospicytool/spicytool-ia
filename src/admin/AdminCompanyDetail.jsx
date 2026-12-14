@@ -9,6 +9,7 @@ import { Tabs, DataTable, StatusBadge, ConfirmDialog, AuditList, IdCell, ActGrou
 import { useAsync } from "./adminHooks.js";
 import { EditCompanyDialog, EditContactDialog, AssignPlanDialog, CancelSubscriptionDialog, CardLinkDialog, SupportSessionDialog } from "./AdminDialogs.jsx";
 import KapsoSetupLinkButton from "./KapsoSetupLinkButton.jsx";
+import AccesosTab from "./AccesosTab.jsx";
 import SendToCrmButton from "./SendToCrmDialog.jsx";
 import { canSendToCrm } from "./crmSend.js";
 
@@ -194,7 +195,7 @@ function NoCompanyView({ user, actor, onBack, refresh, dialog, setDialog, acts, 
   );
 }
 
-export default function AdminCompanyDetail({ userId, actor, crmSb = null, onOpenFicha = null, onBack, onChanged }) {
+export default function AdminCompanyDetail({ userId, actor, crmSb = null, accessSb = null, onOpenFicha = null, onBack, onChanged }) {
   const [version, setVersion] = useState(0), [tab, setTab] = useState("resumen"), [dialog, setDialog] = useState(null), [confirm, setConfirm] = useState(null);
   const [confirmBusy, setConfirmBusy] = useState(false), [confirmError, setConfirmError] = useState("");
   const perms = useAsync(() => getMyPermissions(), "perms:" + actor), cant = cantAct(perms);
@@ -230,7 +231,7 @@ export default function AdminCompanyDetail({ userId, actor, crmSb = null, onOpen
     { key: "resumen", label: "Resumen" }, { key: "campanas", label: "Campañas", count: b.campaigns.length },
     { key: "landings", label: "Landings", count: b.landings.length }, { key: "conversiones", label: "Conversiones", count: b.conversions.length }, { key: "whatsapp", label: "WhatsApp" },
     { key: "pipelines", label: "Pipelines", count: b.pipelines.length }, { key: "forms", label: "Formularios y listas" }, { key: "workflows", label: "Workflows", count: b.workflows.length },
-    { key: "creditos", label: "Créditos" }, { key: "auditoria", label: "Auditoría" },
+    { key: "creditos", label: "Créditos" }, ...(accessSb ? [{ key: "accesos", label: "Accesos y notas" }] : []), { key: "auditoria", label: "Auditoría" },
   ];
 
   return (
@@ -297,6 +298,7 @@ export default function AdminCompanyDetail({ userId, actor, crmSb = null, onOpen
         ID_COL,
       ]} /></Card>}
       {tab === "creditos" && <CreditsTab companyId={co._id} version={version} />}
+      {tab === "accesos" && accessSb && <AccesosTab key={co._id} sb={accessSb} companyId={co._id} actor={actor} canEdit={!cant} />}
       {tab === "auditoria" && <AuditTab companyId={co._id} version={version} />}
 
       {dialog === "company" && <EditCompanyDialog company={co} onClose={() => setDialog(null)} onSubmit={submitted((v) => updateCompany(co._id, v))} />}

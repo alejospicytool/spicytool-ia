@@ -11,7 +11,7 @@ import AdminCompaniesPage from "./AdminCompaniesPage.jsx";
 import AdminSupportPage from "./AdminSupportPage.jsx";
 import AdminWhatsappPage from "./AdminWhatsappPage.jsx";
 
-export default function AdminApp({ view, actor, crmSb = null, openUser = null, onOpenUserHandled = null, onOpenFicha = null }) {
+export default function AdminApp({ view, actor, crmSb = null, accessSb = null, openUser = null, onOpenUserHandled = null, onOpenFicha = null }) {
   const probe = useAsync(() => probeAdminApi(), "probe");
   const real = probe.data === "real";
   const perms = useAsync(() => (real ? getMyPermissions() : Promise.resolve({ canAct: false })), "appperms:" + actor + ":" + probe.data);
@@ -30,8 +30,8 @@ export default function AdminApp({ view, actor, crmSb = null, openUser = null, o
             {readOnly ? "Datos reales, en modo solo lectura: podés consultar usuarios, companies y auditoría, pero no hacer cambios. Si los necesitás, pedile a un admin que te habilite las acciones."
               : "Datos reales. Editar company, editar contacto y pausar/activar cambian la base real, y “Asignar plan” COBRA de verdad a la tarjeta del cliente."}
           </div>
-          {view === "adm_users" && <AdminUsersPage actor={actor} crmSb={crmSb} openUser={openUser} onOpenUserHandled={onOpenUserHandled} onOpenFicha={onOpenFicha} />}
-          {view === "adm_companies" && <AdminCompaniesPage actor={actor} crmSb={crmSb} onOpenFicha={onOpenFicha} />}
+          {view === "adm_users" && <AdminUsersPage actor={actor} crmSb={crmSb} accessSb={accessSb} openUser={openUser} onOpenUserHandled={onOpenUserHandled} onOpenFicha={onOpenFicha} />}
+          {view === "adm_companies" && <AdminCompaniesPage actor={actor} crmSb={crmSb} accessSb={accessSb} onOpenFicha={onOpenFicha} />}
           {view === "adm_whatsapp" && <AdminWhatsappPage actor={actor} onOpenFicha={onOpenFicha} />}
           {view === "adm_support" && <AdminSupportPage />}
         </>
