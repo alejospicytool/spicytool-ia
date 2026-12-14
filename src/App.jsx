@@ -19,7 +19,7 @@ import SeguimientoApp from "./seguimiento/SeguimientoApp.jsx";
 import IdeasApp from "./ideas/IdeasApp.jsx";
 import Cliente360 from "./cliente360/Cliente360.jsx";
 import ClientPicker from "./cliente360/ClientPicker.jsx";
-import { linkStatus, companyOfTicketName, taskClientPatch } from "./cliente360/cliente360Logic.js";
+import { linkStatus, companyOfTicketName, taskClientPatch, clientsInTasks, filterTasksByClient, NO_CLIENT } from "./cliente360/cliente360Logic.js";
 import { resumen as seguimientoResumen } from "./seguimiento/seguimientoLogic.js";
 import { configureAdminApi, probeAdminApi, listCompanies } from "./admin/adminApi.js";
 import ErrorBoundary from "./ErrorBoundary.jsx";
@@ -3861,9 +3861,15 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
 
-  const visible = filterAssigned
+  const [filterClient, setFilterClient] = useState(""); // "" = todos · NO_CLIENT = solo internas · id de company
+  const byAssignee = filterAssigned
     ? tasks.filter(t=>assignees.some(a=>a.entity_type==="task"&&a.entity_id===t.id&&a.user_id===filterAssigned))
     : tasks;
+  const clientOpts = clientsInTasks(byAssignee);
+  const hasInternal = byAssignee.some(t=>!t.company_id);
+  // Si el cliente elegido ya no está entre las tareas a la vista (por ejemplo, al cambiar de responsable), el filtro no se aplica: así nunca queda una lista vacía sin explicación.
+  const activeClient = filterClient===NO_CLIENT ? (hasInternal&&clientOpts.length ? NO_CLIENT : "") : (clientOpts.some(o=>o.id===filterClient) ? filterClient : "");
+  const visible = filterTasksByClient(byAssignee, activeClient);
   const prioClass = (p) => p==="Alta" ? "spicy-badge-red" : p==="Media" ? "spicy-badge-amber" : "spicy-badge-gray";
   const PRIO_COLOR = { Alta: ST_RED, Media: "#D97706", Baja: "#9CA3AF" };
   const assigneesFor = (taskId) => assignees.filter(a=>a.entity_type==="task" && a.entity_id===taskId).map(a=>allUsers.find(u=>u.user_id===a.user_id)).filter(Boolean);
@@ -3872,6 +3878,7 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
     if (!openId) return;
     const found = tasks.find(x => x.id === openId);
     if (found && filterAssigned && !assignees.some(a=>a.entity_type==="task"&&a.entity_id===found.id&&a.user_id===filterAssigned)) setFilterAssigned(""); // un link a una tarea ajena: se pasa a ver todas
+    if (found) setFilterClient(""); // y un link a una tarea de otro cliente, también se ve sin filtro de cliente
     if (found) setDetail(found);
     onOpenHandled();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Solo debe correr cuando llega un link nuevo (openId): si dependiera de tasks o assignees reabriría la tarea cada vez que cambian los datos.
@@ -3978,6 +3985,13 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
         </div>
         <div style={{ display:"flex",gap:8,alignItems:"center",flexWrap:"wrap" }}>
           <AssigneeScope value={filterAssigned} onChange={setFilterAssigned} allUsers={allUsers} meId={currentUserId||""} mine="Mis tareas" all="Todas las tareas" noun="tareas"/>
+          {clientOpts.length>0 && (
+            <select aria-label="Ver tareas de un cliente" value={activeClient} onChange={e=>setFilterClient(e.target.value)} className="spicy-select" style={{ maxWidth:220 }}>
+              <option value="">Todos los clientes</option>
+              {hasInternal && <option value={NO_CLIENT}>Sin cliente (internas)</option>}
+              {clientOpts.map(o=><option key={o.id} value={o.id}>{o.name} ({o.count})</option>)}
+            </select>
+          )}
           <div style={{ display:"flex",border:"1px solid #E0E0E0",borderRadius:8,overflow:"hidden" }}>
             <button onClick={()=>setMode("kanban")} style={toggleBtn(mode==="kanban")}>Kanban</button>
             <button onClick={()=>setMode("calendar")} style={toggleBtn(mode==="calendar")}>Calendario</button>
@@ -4090,11 +4104,11 @@ function TasksView({ tasks, allUsers, assignees, comments, attachments, subtasks
                     background:isToday?ST_RED_BG:"transparent",borderRadius:isToday?"50%":0,
                   }}>{d.getDate()}</div>
                   {dayTasks.slice(0,maxChips).map(t => (
-                    <div key={t.id} onClick={()=>openDetail(t)} title={t.title} style={{
+                    <div key={t.id} onClick={()=>openDetail(t)} title={t.company_name?`${t.company_name} · ${t.title}`:t.title} style={{
                       fontSize:10,padding:"2px 5px 2px 6px",marginBottom:2,borderRadius:4,
                       background:"#F7F7F8",borderLeft:`3px solid ${PRIO_COLOR[t.priority]}`,
                       cursor:"pointer",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",color:"#333",
-                    }}>{t.title}</div>
+                    }}>{t.company_name && <span style={{ color:"#2B4C8C",fontWeight:700 }}>{t.company_name} · </span>}{t.title}</div>
                   ))}
                   {dayTasks.length>maxChips && <div style={{ fontSize:10,color:"#aaa",paddingLeft:4 }}>+{dayTasks.length-maxChips} más</div>}
                 </div>

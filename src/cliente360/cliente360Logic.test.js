@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { companyOfRevCustomer, revCustomersSummary, autoRevCustomers, stripeKeyOf, nameTokens, nameScore, suggestRevCustomers, suggestDeals, suggestTicketClients, dealIdsOfCompany, ticketsOfCompany, ticketsOpen, totalMrr, subLine, subStatusInfo, stageName, refsOf, linkOf, clientOptions, linkStatus, companyOfTicketName, taskClientPatch, tasksOfCompany, sortCompanyTasks } from "./cliente360Logic.js";
+import { companyOfRevCustomer, revCustomersSummary, autoRevCustomers, stripeKeyOf, nameTokens, nameScore, suggestRevCustomers, suggestDeals, suggestTicketClients, dealIdsOfCompany, ticketsOfCompany, ticketsOpen, totalMrr, subLine, subStatusInfo, stageName, refsOf, linkOf, clientOptions, linkStatus, companyOfTicketName, taskClientPatch, tasksOfCompany, sortCompanyTasks, clientsInTasks, filterTasksByClient, NO_CLIENT } from "./cliente360Logic.js";
 
 const co = { company_id: "c1", company_name: "Terra Pueblo Inmobiliaria", contact_name: "Marcos Gil", contact_email: "marcos@terra.com", contact_phone: "+54 9 351 555-0000" };
 
@@ -187,5 +187,22 @@ describe("tareas con cliente", () => {
     expect(sortCompanyTasks(tasksOfCompany(t, "c1")).map((x) => x.id)).toEqual([4, 2, 6, 1]);
     expect(tasksOfCompany(t, null)).toEqual([]);
     expect(tasksOfCompany(t, "zzz")).toEqual([]);
+  });
+});
+
+describe("filtro de tareas por cliente", () => {
+  const t = [
+    { id: 1, company_id: "c2", company_name: "Zeta" }, { id: 2, company_id: "c1", company_name: "alfa" },
+    { id: 3, company_id: "c2", company_name: "Zeta" }, { id: 4, company_id: null, company_name: null },
+  ];
+  it("lista los clientes con su cantidad, por nombre y sin contar las internas", () => {
+    expect(clientsInTasks(t)).toEqual([{ id: "c1", name: "alfa", count: 1 }, { id: "c2", name: "Zeta", count: 2 }]);
+    expect(clientsInTasks([])).toEqual([]);
+  });
+  it("filtra por cliente, solo internas o todo", () => {
+    expect(filterTasksByClient(t, "c2").map((x) => x.id)).toEqual([1, 3]);
+    expect(filterTasksByClient(t, NO_CLIENT).map((x) => x.id)).toEqual([4]);
+    expect(filterTasksByClient(t, "").map((x) => x.id)).toEqual([1, 2, 3, 4]);
+    expect(filterTasksByClient(t, "nada")).toEqual([]);
   });
 });

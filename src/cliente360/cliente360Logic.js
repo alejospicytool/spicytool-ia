@@ -158,3 +158,22 @@ export function sortCompanyTasks(list) {
   const done = list.filter((t) => !taskIsOpen(t)).sort((a, b) => String(b.end_date).localeCompare(String(a.end_date)));
   return [...open, ...done];
 }
+
+// Filtro por cliente de la vista de Tareas. NO_CLIENT = solo las internas (sin cliente).
+export const NO_CLIENT = "__none";
+// Clientes que aparecen en esas tareas, con cuántas tienen cada uno (por nombre). Las tareas sin cliente no suman acá.
+export function clientsInTasks(list) {
+  const m = new Map();
+  for (const t of list || []) {
+    if (!t.company_id) continue;
+    const cur = m.get(t.company_id) || { id: t.company_id, name: t.company_name || t.company_id, count: 0 };
+    cur.count++;
+    m.set(t.company_id, cur);
+  }
+  return [...m.values()].sort((a, b) => String(a.name).localeCompare(String(b.name), "es", { sensitivity: "base" }));
+}
+export function filterTasksByClient(list, clientId) {
+  if (!clientId) return list;
+  if (clientId === NO_CLIENT) return list.filter((t) => !t.company_id);
+  return list.filter((t) => t.company_id === clientId);
+}
