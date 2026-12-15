@@ -108,6 +108,13 @@ describe("avisos", () => {
   it("planes sin clasificar", () => {
     expect(codes({ events, runs: [{ at: "2026-11-12T06:00:00Z", errors: [], stale: 0 }], plans: [{ category: "saas" }, { category: "sin_clasificar" }] })).toEqual(["sin_clasificar"]);
   });
+  it("precios nuevos que ya suman como SaaS y esperan confirmación: aviso informativo", () => {
+    const runs = [{ at: "2026-11-12T06:00:00Z", errors: [], stale: 0 }];
+    const a = healthAlerts({ now, events, runs, plans: [{ category: "saas", por_revisar: true }, { category: "saas", por_revisar: false }] }).find((x) => x.code === "plan_a_revisar");
+    expect(a).toMatchObject({ level: "info", tab: "planes" });
+    expect(a.text).toContain("1 precio nuevo que ya suma");
+    expect(codes({ events, runs, plans: [{ category: "saas", por_revisar: false }] })).toEqual([]);
+  });
   it("el chequeo nocturno no corrió, o está viejo", () => {
     expect(codes({ events, runs: [] })).toEqual(["sin_corridas"]);
     expect(codes({ events, runs: [{ at: "2026-11-10T06:00:00Z", errors: [], stale: 0 }] })).toEqual(["chequeo_viejo"]);

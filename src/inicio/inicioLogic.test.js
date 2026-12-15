@@ -146,5 +146,8 @@ describe("tilesInicio", () => {
     expect(t.find((x) => x.key === "bajas")).toMatchObject({ value: 1, label: "Baja programada", target: "metrics_churn", sub: "Sergio Ruiz (07/12) · −USD 40 de MRR" });
     expect(t.find((x) => x.key === "precios")).toMatchObject({ value: 2, label: "Precios sin clasificar", target: "metrics_plans" });
     expect(tilesInicio({ agenda, avisos: { bajas: { count: 0, items: [] }, precios: [] } }).length).toBe(4);
+    const rev = tilesInicio({ agenda, avisos: { bajas: { count: 0, items: [] }, precios: [], revisar: [{ priceId: "p1", name: "Spicy Pascual" }] } }).find((x) => x.key === "precios_revisar");
+    expect(rev).toMatchObject({ value: 1, label: "Precio nuevo a revisar", target: "metrics_plans" });
+    expect(rev.sub).toContain("Spicy Pascual");
   });
 });

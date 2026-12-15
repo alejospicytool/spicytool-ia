@@ -44,7 +44,16 @@ export function bajasProgramadas({ subs = [], customers = [], plans = [], now = 
 // Precios sin clasificar que ya usa alguna suscripción viva. Devuelve [{ priceId, name, customers, monthly, currency }], el que más clientes tiene primero.
 // monthly = lo que sumaría por mes si se clasificara como SaaS (sin descuentos: es una referencia).
 export function preciosSinClasificarEnUso({ plans = [], subs = [] } = {}) {
-  const sin = new Map(plans.filter((p) => p.category === "sin_clasificar").map((p) => [p.price_id, p]));
+  return preciosEnUso({ plans, subs, sirve: (p) => p.category === "sin_clasificar" });
+}
+
+// Precios nuevos que entraron SUMANDO como SaaS y nadie confirmó todavía (rev_plans.por_revisar). monthly = lo que suman por mes (sin descuentos).
+export function preciosARevisarEnUso({ plans = [], subs = [] } = {}) {
+  return preciosEnUso({ plans, subs, sirve: (p) => p.por_revisar === true && p.category !== "sin_clasificar" });
+}
+
+function preciosEnUso({ plans, subs, sirve }) {
+  const sin = new Map(plans.filter(sirve).map((p) => [p.price_id, p]));
   const out = new Map();
   for (const s of subs) {
     if (!LIVE_STATUSES.includes(s.status)) continue;
@@ -66,5 +75,6 @@ export function preciosSinClasificarEnUso({ plans = [], subs = [] } = {}) {
 export function avisosMetricas({ subs = [], customers = [], plans = [], now = new Date() } = {}) {
   const bajas = bajasProgramadas({ subs, customers, plans, now });
   const precios = preciosSinClasificarEnUso({ plans, subs });
-  return { bajas, precios, total: bajas.count + precios.length };
+  const revisar = preciosARevisarEnUso({ plans, subs });
+  return { bajas, precios, revisar, total: bajas.count + precios.length + revisar.length };
 }

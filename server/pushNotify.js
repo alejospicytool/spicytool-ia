@@ -36,6 +36,7 @@ export function messageForFailure(f, name, appUrl) {
 // Qué dice el aviso de UN precio nuevo sin clasificar. p = { name, customers, monthly, currency } (de preciosSinClasificarEnUso).
 export function messageForPlan(p, appUrl) {
   const money = `${p.currency} ${Number(p.monthly || 0).toLocaleString("es-AR", { maximumFractionDigits: 2 })}/mes`;
+  if (p.revisar) return { title: "🏷️ Precio nuevo a revisar", body: `${p.name} · ${p.customers} ${p.customers === 1 ? "cliente" : "clientes"} · ${money} · ya suma al MRR como SaaS, confirmalo en Planes`, url: `${String(appUrl).replace(/\/+$/, "")}/?planes=1`, tag: "plan-" + p.priceId };
   return { title: "⚠️ Precio nuevo sin clasificar", body: `${p.name} · ${p.customers} ${p.customers === 1 ? "cliente" : "clientes"} · ${money} · no suma al MRR hasta que lo clasifiques`, url: `${String(appUrl).replace(/\/+$/, "")}/?planes=1`, tag: "plan-" + p.priceId };
 }
 
@@ -109,6 +110,7 @@ export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.
     const subs = await store.listLiveSubs();
     const uses = preciosSinClasificarEnUso({ plans: plans.map((p) => ({ ...p, category: "sin_clasificar" })), subs });
     const usedIds = new Set(uses.map((u) => u.priceId));
+    const revisarIds = new Set(plans.filter((p) => p.por_revisar).map((p) => p.price_id)); // los que ya suman como SaaS y esperan confirmación
     const age = (p) => now() - Date.parse(p.created_at);
     const settle = plans.filter((p) => usedIds.has(p.price_id) || age(p) >= PLAN_YOUNG_MS).map((p) => p.price_id);
     if (!settle.length) return out;
@@ -121,8 +123,8 @@ export function makePushNotifier({ store, webpush, appUrl = "https://backoffice.
     const subsOf = {};
     for (const s of await store.listSubscriptions(admins)) (subsOf[s.user_id] ||= []).push(s);
     const msgs = fresh.length > MAX_INDIVIDUAL
-      ? [{ title: `⚠️ ${fresh.length} precios nuevos sin clasificar`, body: "Abrí Métricas → Planes para clasificarlos.", url: String(appUrl).replace(/\/+$/, "") + "/?planes=1", tag: "plan-resumen" }]
-      : fresh.map((u) => messageForPlan(u, appUrl));
+      ? [{ title: `🏷️ ${fresh.length} precios nuevos para revisar`, body: "Abrí Métricas → Planes para revisarlos o clasificarlos.", url: String(appUrl).replace(/\/+$/, "") + "/?planes=1", tag: "plan-resumen" }]
+      : fresh.map((u) => messageForPlan({ ...u, revisar: revisarIds.has(u.priceId) }, appUrl));
     for (const u of admins) if (subsOf[u]) await deliver(msgs, subsOf[u], out);
     return out;
   }

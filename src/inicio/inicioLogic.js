@@ -133,5 +133,9 @@ export function tilesInicio({ agenda, asignadas = 0, seguimiento = null, cobros 
   if (avisos && avisos.precios && avisos.precios.length > 0) {
     tiles.push({ key: "precios", icon: "🏷️", value: avisos.precios.length, label: avisos.precios.length === 1 ? "Precio sin clasificar" : "Precios sin clasificar", sub: "tienen clientes pero no suman al MRR", tone: "amber", target: "metrics_plans" });
   }
+  if (avisos && avisos.revisar && avisos.revisar.length > 0) {
+    const r = avisos.revisar;
+    tiles.push({ key: "precios_revisar", icon: "🏷️", value: r.length, label: r.length === 1 ? "Precio nuevo a revisar" : "Precios nuevos a revisar", sub: `ya suman al MRR como SaaS: ${nombres(r.map((x) => x.name))}. Confirmalos en Planes`, tone: "amber", target: "metrics_plans" });
+  }
   return tiles;
 }

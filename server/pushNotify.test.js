@@ -233,6 +233,12 @@ describe("avisos de precios nuevos sin clasificar", () => {
     await n.run();
     expect(wp.send).toHaveBeenCalledTimes(1);
   });
+  it("un precio nuevo que ya suma como SaaS ('a revisar') avisa que hay que confirmarlo, no que está sin clasificar", async () => {
+    const store = planStore({ plans: [plan({ por_revisar: true })] }), wp = fakeWebpush();
+    const r = await make(store, wp).run();
+    expect(r).toMatchObject({ planes: 1, sent: 1 });
+    expect(wp.send.mock.calls[0][1]).toMatchObject({ title: "🏷️ Precio nuevo a revisar", body: "Pro promo · 1 cliente · USD 300/mes · ya suma al MRR como SaaS, confirmalo en Planes", url: `${APP}/?planes=1` });
+  });
   it("un precio recién creado sin clientes todavía se espera (no se marca); pasados 10 minutos sin uso se marca sin avisar", async () => {
     const young = planStore({ plans: [plan({ created_at: "2026-11-30T17:58:30Z" })], subs: [] }), wp = fakeWebpush();
     expect((await make(young, wp).run()).planes).toBe(0);
@@ -253,7 +259,7 @@ describe("avisos de precios nuevos sin clasificar", () => {
     const wp = fakeWebpush();
     await make(planStore({ plans, subs }), wp).run();
     expect(wp.send).toHaveBeenCalledTimes(1);
-    expect(wp.send.mock.calls[0][1]).toMatchObject({ title: "⚠️ 4 precios nuevos sin clasificar", url: `${APP}/?planes=1` });
+    expect(wp.send.mock.calls[0][1]).toMatchObject({ title: "🏷️ 4 precios nuevos para revisar", url: `${APP}/?planes=1` });
   });
   it("lo marca como avisado ANTES de mandar; y si falla la consulta, los demás avisos siguen", async () => {
     const store = planStore(), order = [];

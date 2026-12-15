@@ -11,7 +11,7 @@ function fakeStore(over = {}) {
     loadPlans: async () => new Map([...st.plans].map(([k, v]) => [k, { countsInMrr: v.countsInMrr }])),
     loadFx: async () => new Map(st.fx),
     knownPlanIds: async () => new Set(st.plans.keys()),
-    registerPlan: async (id, name) => { if (!st.plans.has(id)) st.plans.set(id, { name, category: "sin_clasificar", countsInMrr: false }); },
+    registerPlan: async (id, name, auto) => { if (!st.plans.has(id)) st.plans.set(id, auto ? { name, category: "saas", countsInMrr: true, porRevisar: true } : { name, category: "sin_clasificar", countsInMrr: false }); },
     upsertCustomer: async (c) => { st.customers.set(c.key, { ...(st.customers.get(c.key) || {}), ...Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)) }); },
     upsertSubscription: async (d) => { st.subs.set(d.id, d); },
     getSubscription: async (id) => st.subs.get(id) || null,
@@ -165,19 +165,32 @@ describe("webhook /stripe", () => {
     expect(await res.json()).toEqual({ ignored: true });
     expect(store.st.events.size).toBe(0);
   });
-  it("alta: relee la suscripción, registra cliente y plan SIN CLASIFICAR y el MRR es 0 hasta clasificar", async () => {
+  it("alta con un precio nuevo: entra como SaaS, SUMA desde el primer evento y queda 'a revisar' (sin pasar por 0)", async () => {
     const sub = stripeSub("sub_1", "cus_1", [[price("price_a", 30000)]]);
     const store = fakeStore();
     const res = await handle(await eventReq(evt("e1", "customer.subscription.created", "sub_1")), deps(store, fakeStripe([sub])));
     expect(res.status).toBe(200);
     expect(store.st.customers.get("stripe:cus_1")).toMatchObject({ name: "Cliente cus_1", email: "cus_1@x.com", country: "AR", source: "stripe" });
-    expect(store.st.plans.get("price_a")).toMatchObject({ category: "sin_clasificar", countsInMrr: false, name: "Producto prod_price_a" });
-    expect(store.st.apply).toEqual([{ key: "stripe:cus_1", after: 0, cause: "customer.subscription.created", baseline: false }]);
+    expect(store.st.plans.get("price_a")).toMatchObject({ category: "saas", countsInMrr: true, porRevisar: true, name: "Producto prod_price_a" });
+    expect(store.st.apply).toEqual([{ key: "stripe:cus_1", after: 300, cause: "customer.subscription.created", baseline: false }]);
     expect(store.st.finished).toHaveLength(1);
-    // Clasificado como SaaS, el mismo evento llegaría con MRR real
-    store.st.plans.get("price_a").countsInMrr = true;
-    await handle(await eventReq(evt("e2", "customer.subscription.updated", "sub_1")), deps(store, fakeStripe([sub])));
-    expect(store.st.apply.at(-1).after).toBe(300);
+  });
+  it("un precio medido o escalonado entra SIN CLASIFICAR y no suma (hay que mirarlo a mano)", async () => {
+    const store = fakeStore();
+    const medido = stripeSub("sub_m", "cus_m", [[price("price_m", 100, "month", { recurring: { interval: "month", interval_count: 1, usage_type: "metered" } })]]);
+    const escalonado = stripeSub("sub_e", "cus_e", [[price("price_e", null)]]);
+    await handle(await eventReq(evt("e1", "customer.subscription.created", "sub_m")), deps(store, fakeStripe([medido])));
+    await handle(await eventReq(evt("e2", "customer.subscription.created", "sub_e")), deps(store, fakeStripe([escalonado])));
+    expect(store.st.plans.get("price_m")).toMatchObject({ category: "sin_clasificar", countsInMrr: false });
+    expect(store.st.plans.get("price_e")).toMatchObject({ category: "sin_clasificar", countsInMrr: false });
+    expect(store.st.apply.map((x) => x.after)).toEqual([0, 0]);
+  });
+  it("un precio que ya estaba clasificado no se toca", async () => {
+    const store = fakeStore(); store.st.plans.set("price_a", { name: "Viejo", category: "pass_through", countsInMrr: false });
+    const sub = stripeSub("sub_1", "cus_1", [[price("price_a", 30000)]]);
+    await handle(await eventReq(evt("e1", "customer.subscription.created", "sub_1")), deps(store, fakeStripe([sub])));
+    expect(store.st.plans.get("price_a")).toMatchObject({ category: "pass_through", countsInMrr: false });
+    expect(store.st.apply.at(-1).after).toBe(0);
   });
   it("evento duplicado → no se procesa dos veces", async () => {
     const store = fakeStore(), stripe = fakeStripe([stripeSub("sub_1", "cus_1", [[price("pa", 100)]])]);
@@ -282,8 +295,9 @@ describe("reconcile y rutas protegidas", () => {
     const forced = await handle(cronReq("reconcile", { baseline: true, force: true }), deps(store, stripe));
     expect(forced.status).toBe(200);
   });
-  it("/pull trae todo de Stripe SIN calcular MRR y avisa cuántos planes hay que clasificar", async () => {
-    const store = fakeStore(), stripe = fakeStripe([stripeSub("a", "ca", [[price("pa", 10000)]]), stripeSub("b", "cb", [[price("pb", 500)]])]);
+  it("/pull antes de la carga inicial trae todo de Stripe SIN calcular MRR y avisa cuántos planes hay que clasificar", async () => {
+    const store = fakeStore(); store.st.baseline = false;
+    const stripe = fakeStripe([stripeSub("a", "ca", [[price("pa", 10000)]]), stripeSub("b", "cb", [[price("pb", 500)]])]);
     const r = await (await handle(cronReq("pull"), deps(store, stripe))).json();
     expect(r).toEqual({ subscriptions: 2, staleCount: 0, unclassified: 2, openFailures: 0 });
     expect(store.st.apply).toHaveLength(0);
@@ -490,10 +504,16 @@ describe("cobro manual por período (un año o un semestre pagado por fuera)", (
 });
 
 describe("reconcile directo", () => {
-  it("devuelve cuántos planes quedaron sin clasificar", async () => {
-    const store = fakeStore();
+  it("antes de la carga inicial, todos los planes quedan sin clasificar y se informa cuántos", async () => {
+    const store = fakeStore(); store.st.baseline = false;
     const r = await reconcile({ store, stripe: fakeStripe([stripeSub("a", "ca", [[price("p1", 100)], [price("p2", 100)]])]), now: () => new Date(), coupons: new Map(), known: null });
     expect(r.unclassified).toBe(2);
+  });
+  it("después de la carga inicial, los precios recurrentes nuevos entran sumando y no quedan sin clasificar", async () => {
+    const store = fakeStore();
+    const r = await reconcile({ store, stripe: fakeStripe([stripeSub("a", "ca", [[price("p1", 100)], [price("p2", 100)]])]), now: () => new Date(), coupons: new Map(), known: null });
+    expect(r.unclassified).toBe(0);
+    expect(store.st.plans.get("p1")).toMatchObject({ category: "saas", countsInMrr: true, porRevisar: true });
   });
 });
 

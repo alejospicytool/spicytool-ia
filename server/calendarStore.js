@@ -71,7 +71,7 @@ export function makeCalendarStore({ serviceKey, url = SUPABASE_URL, fetchImpl = 
     async listLiveCustomerKeys(keys) { if (!keys.length) return []; return ((await rest("GET", `rev_subscriptions?select=customer_key&customer_key=in.(${keys.map(enc).join(",")})&status=in.(active,past_due,trialing)`)) || []).map((r) => r.customer_key); },
     async listRevCustomers(keys) { if (!keys.length) return []; return (await rest("GET", `rev_customers?select=key,name,email,company_id&key=in.(${keys.map(enc).join(",")})`)) || []; },
     // Precios nuevos sin clasificar (rev_plans) que todavía no se avisaron por push, y las suscripciones vivas para ver si ya los usa algún cliente.
-    async listPlansToNotify() { return (await rest("GET", "rev_plans?select=price_id,name,created_at&category=eq.sin_clasificar&notified_at=is.null&limit=100")) || []; },
+    async listPlansToNotify() { return (await rest("GET", "rev_plans?select=price_id,name,created_at,por_revisar&or=(category.eq.sin_clasificar,por_revisar.eq.true)&notified_at=is.null&limit=100")) || []; },
     markPlansNotified: (ids) => ids.length ? rest("PATCH", `rev_plans?price_id=in.(${ids.map(enc).join(",")})`, { body: { notified_at: new Date().toISOString() }, prefer: "return=minimal" }) : null,
     async listLiveSubs() { return (await rest("GET", "rev_subscriptions?select=id,customer_key,status,currency,items&status=in.(active,past_due,trialing)&limit=3000")) || []; },
     // Comentarios del CRM con menciones (crm_deal_comments) tocados desde `sinceISO` (nuevos o editados), y los nombres de sus negocios.

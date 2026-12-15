@@ -643,7 +643,8 @@ export function PlansPage({ d, done, sb, reload, ro }) {
   const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false), [notice, setNotice] = useState(null);
   const [fxForm, setFxForm] = useState({ currency: "", rate: "" });
   const usage = useMemo(() => planUsage(d.subs), [d.subs]);
-  const sorted = useMemo(() => [...d.plans].sort((a, b) => (a.category === "sin_clasificar" ? 0 : 1) - (b.category === "sin_clasificar" ? 0 : 1) || ((usage[b.price_id] || {}).live || 0) - ((usage[a.price_id] || {}).live || 0) || String(a.name || a.price_id).localeCompare(String(b.name || b.price_id))), [d.plans, usage]);
+  const urgente = (p) => (p.category === "sin_clasificar" ? 0 : p.por_revisar ? 1 : 2);
+  const sorted = useMemo(() => [...d.plans].sort((a, b) => urgente(a) - urgente(b) || ((usage[b.price_id] || {}).live || 0) - ((usage[a.price_id] || {}).live || 0) || String(a.name || a.price_id).localeCompare(String(b.name || b.price_id))), [d.plans, usage]);
   const usageText = (id) => {
     const u = usage[id];
     if (!u) return "sin suscripciones activas";
@@ -679,7 +680,7 @@ export function PlansPage({ d, done, sb, reload, ro }) {
 
   return (
     <div>
-      <PageHeader title="Planes" sub="Los planes nuevos de Stripe entran sin clasificar y no suman al MRR hasta que los clasifiques." live={false} />
+      <PageHeader title="Planes" sub="Los precios nuevos de Stripe entran sumando como SaaS y quedan «a revisar»: confirmalos o cambiales la categoría. Los que no son un precio fijo mensual o anual entran sin clasificar y no suman." live={false} />
       <Notice n={notice} />
       {dirty && done && (
         <div className="alert" style={{ background: "#FEF3C7", border: "1px solid #FCE4A0", color: "#92400E" }}>
@@ -691,9 +692,10 @@ export function PlansPage({ d, done, sb, reload, ro }) {
         {sorted.length === 0 && <div className="empty">Todavía no hay planes. Se cargan al traer los datos de Stripe (Overview → Puesta en marcha).</div>}
         {sorted.map((p) => (
           <div key={p.price_id} className="movement-row" style={{ gap: 12 }}>
-            <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600 }}>{p.name || "(sin nombre)"}</div><div style={{ fontSize: 12, color: "#555" }}>{usageText(p.price_id)}</div><div className="mono" style={{ fontSize: 10, color: "#aaa" }}>{p.price_id}</div></div>
-            <select className="inp" disabled={ro} style={{ width: 240 }} aria-label={"Categoría de " + (p.name || p.price_id)} value={p.category} onChange={(e) => update(p, { category: e.target.value, counts_in_mrr: DEFAULT_COUNTS[e.target.value] })}>{CATEGORIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-            <label style={{ fontSize: 12, display: "flex", gap: 6, alignItems: "center", width: 120 }}><input type="checkbox" checked={p.counts_in_mrr} disabled={ro || p.category === "sin_clasificar"} onChange={(e) => update(p, { counts_in_mrr: e.target.checked })} />Suma al MRR</label>
+            <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600 }}>{p.name || "(sin nombre)"}{p.por_revisar && <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 600, background: "#FEF3C7", color: "#92400E", borderRadius: 6, padding: "1px 7px" }}>A revisar · ya suma como SaaS</span>}</div><div style={{ fontSize: 12, color: "#555" }}>{usageText(p.price_id)}</div><div className="mono" style={{ fontSize: 10, color: "#aaa" }}>{p.price_id}</div></div>
+            <select className="inp" disabled={ro} style={{ width: 240 }} aria-label={"Categoría de " + (p.name || p.price_id)} value={p.category} onChange={(e) => update(p, { category: e.target.value, counts_in_mrr: DEFAULT_COUNTS[e.target.value], por_revisar: false })}>{CATEGORIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            <label style={{ fontSize: 12, display: "flex", gap: 6, alignItems: "center", width: 120 }}><input type="checkbox" checked={p.counts_in_mrr} disabled={ro || p.category === "sin_clasificar"} onChange={(e) => update(p, { counts_in_mrr: e.target.checked, por_revisar: false })} />Suma al MRR</label>
+            {p.por_revisar && <button className="btn-sm" disabled={ro || busy} title="Dejarlo como está: SaaS que suma al MRR" onClick={() => update(p, { por_revisar: false })}>Confirmar</button>}
           </div>))}
       </div>
       <div className="card">

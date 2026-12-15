@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { subMrr, bajasProgramadas, preciosSinClasificarEnUso, avisosMetricas } from "./avisosMetricas.js";
+import { subMrr, bajasProgramadas, preciosSinClasificarEnUso, preciosARevisarEnUso, avisosMetricas } from "./avisosMetricas.js";
 
 const now = new Date("2026-12-01T15:00:00Z");
 const plans = [
@@ -55,6 +55,22 @@ describe("preciosSinClasificarEnUso", () => {
   });
   it("un precio sin clasificar que nadie usa no avisa", () => {
     expect(preciosSinClasificarEnUso({ plans, subs: [sub("s", "k", [it_("p_saas", 100)])] })).toEqual([]);
+  });
+});
+
+describe("preciosARevisarEnUso", () => {
+  const conRevisar = [...plans, { price_id: "p_auto", name: "Spicy Pascual", category: "saas", counts_in_mrr: true, por_revisar: true }, { price_id: "p_ok", name: "Ya confirmado", category: "saas", counts_in_mrr: true, por_revisar: false }];
+  it("solo los precios nuevos que ya suman como SaaS y nadie confirmó, con su monto mensual", () => {
+    const subs = [sub("s1", "stripe:a", [it_("p_auto", 50000)]), sub("s2", "stripe:b", [it_("p_ok", 10000), it_("p_nuevo", 30000)])];
+    expect(preciosARevisarEnUso({ plans: conRevisar, subs })).toEqual([{ priceId: "p_auto", name: "Spicy Pascual", customers: 1, monthly: 500, currency: "USD" }]);
+  });
+  it("sin suscripciones vivas no avisa, y no se mezcla con los sin clasificar", () => {
+    expect(preciosARevisarEnUso({ plans: conRevisar, subs: [sub("s", "k", [it_("p_auto", 100)], { status: "canceled" })] })).toEqual([]);
+    expect(preciosSinClasificarEnUso({ plans: conRevisar, subs: [sub("s", "k", [it_("p_auto", 100)])] })).toEqual([]);
+  });
+  it("cuenta en el total de avisos", () => {
+    const r = avisosMetricas({ subs: [sub("s1", "stripe:a", [it_("p_auto", 50000)])], customers, plans: conRevisar, now });
+    expect(r.revisar).toHaveLength(1); expect(r.total).toBe(1);
   });
 });
 

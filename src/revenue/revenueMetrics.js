@@ -107,6 +107,8 @@ export function healthAlerts({ plans = [], runs = [], events = [], now = new Dat
   if (!events.some((e) => e.baseline)) alerts.push({ level: "info", code: "sin_baseline", text: "Todavía no se hizo la carga inicial de Stripe: las métricas nuevas arrancan cuando se corra." });
   const unclassified = plans.filter((p) => p.category === "sin_clasificar").length;
   if (unclassified) alerts.push({ level: "warn", code: "sin_clasificar", text: `Hay ${unclassified} ${unclassified === 1 ? "plan sin clasificar" : "planes sin clasificar"}: no suman al MRR hasta que los clasifiques.`, tab: "planes" });
+  const porRevisar = plans.filter((p) => p.por_revisar && p.category !== "sin_clasificar").length;
+  if (porRevisar) alerts.push({ level: "info", code: "plan_a_revisar", text: `Hay ${porRevisar} ${porRevisar === 1 ? "precio nuevo que ya suma" : "precios nuevos que ya suman"} al MRR como SaaS. Confirmalo${porRevisar === 1 ? "" : "s"} en Planes o cambiale${porRevisar === 1 ? "" : "s"} la categoría si no corresponde.`, tab: "planes" });
   const last = [...runs].sort((a, b) => (a.at < b.at ? 1 : -1))[0];
   // Clasificar un plan NO recalcula el MRR: hay que apretar "Aplicar y recalcular". Si un plan se clasificó DESPUÉS de la última corrida
   // (su updated_at es posterior a su creación y a esa corrida), el MRR todavía no lo refleja.

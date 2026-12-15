@@ -14,7 +14,7 @@ export function useAvisosMetricas(sb, enabled) {
     (async () => {
       const [s, p] = await Promise.all([
         sb.from("rev_subscriptions").select("id,customer_key,status,currency,items,discount,cancel_at_period_end,current_period_end").in("status", LIVE),
-        sb.from("rev_plans").select("price_id,name,category,counts_in_mrr"),
+        sb.from("rev_plans").select("price_id,name,category,counts_in_mrr,por_revisar"),
       ]);
       if (s.error || p.error || !s.data || !p.data) return;
       const keys = [...new Set(s.data.filter((x) => x.cancel_at_period_end).map((x) => x.customer_key))];

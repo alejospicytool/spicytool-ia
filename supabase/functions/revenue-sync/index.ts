@@ -232,7 +232,8 @@ export interface Store {
   loadPlans(): Promise<Map<string, PlanInfo>>;
   loadFx(): Promise<Map<string, number>>;
   knownPlanIds(): Promise<Set<string>>;
-  registerPlan(priceId: string, name: string | null): Promise<void>;
+  // auto = precio recurrente nuevo: entra como SaaS, suma al MRR y queda "a revisar". Sin auto entra sin clasificar (no suma).
+  registerPlan(priceId: string, name: string | null, auto?: boolean): Promise<void>;
   upsertCustomer(c: { key: string; source: "stripe" | "manual"; name?: string | null; email?: string | null; country?: string | null; companyId?: string | null }): Promise<void>;
   upsertSubscription(doc: SubDoc): Promise<void>;
   getSubscription(id: string): Promise<SubDoc | null>;
@@ -266,7 +267,7 @@ export interface StripeApi {
   getCustomer?(id: string): Promise<any | null>; // opcional: para ponerle nombre y mail a un cliente que solo conocemos por un cobro rechazado
 }
 
-type Ctx = { store: Store; stripe: StripeApi; now: () => Date; coupons: Map<string, any>; known: Set<string> | null };
+type Ctx = { store: Store; stripe: StripeApi; now: () => Date; coupons: Map<string, any>; known: Set<string> | null; autoPlans?: boolean };
 const newCtx = (store: Store, stripe: StripeApi, now: () => Date): Ctx => ({ store, stripe, now, coupons: new Map(), known: null });
 
 // Lee una suscripción de Stripe, registra cliente y planes nuevos y la guarda normalizada
@@ -276,13 +277,16 @@ export async function saveStripeSubscription(ctx: Ctx, sub: any): Promise<SubDoc
     key: customerKeyOf(sub), source: "stripe",
     name: customer?.name ?? undefined, email: customer?.email ?? undefined, country: customer?.address?.country ?? undefined,
   });
-  // Planes nuevos: entran SIN CLASIFICAR y no suman al MRR hasta que alguien los clasifique
+  // Planes nuevos: un precio recurrente normal entra como SaaS, SUMA al MRR y queda "a revisar" (así el cliente no pasa por 0 ni se registra un churn falso).
+  // Lo que no es un precio fijo recurrente (medido, escalonado) entra SIN CLASIFICAR y no suma. En la carga inicial todo entra sin clasificar.
   if (!ctx.known) ctx.known = await ctx.store.knownPlanIds();
+  if (ctx.autoPlans === undefined) ctx.autoPlans = await ctx.store.baselineDone();
   for (const it of sub.items?.data || []) {
     if (ctx.known.has(it.price.id)) continue;
     let name: string | null = typeof it.price.product === "object" ? it.price.product?.name ?? null : null;
     if (!name && typeof it.price.product === "string") { try { name = (await ctx.stripe.getProduct(it.price.product))?.name ?? null; } catch { name = null; } }
-    await ctx.store.registerPlan(it.price.id, name || it.price.nickname || null);
+    const fijo = !!it.price.recurring && it.price.recurring.usage_type !== "metered" && it.price.unit_amount != null && !it.price.tiers_mode;
+    await ctx.store.registerPlan(it.price.id, name || it.price.nickname || null, ctx.autoPlans && fijo);
     ctx.known.add(it.price.id);
   }
   const ref = couponRefOf(sub);
@@ -746,7 +750,7 @@ export function makeStore(sb: any): Store {
     async loadPlans() { return new Map((await fetchAll((a, b) => sb.from("rev_plans").select("price_id,counts_in_mrr").order("price_id").range(a, b))).map((p: any) => [p.price_id, { countsInMrr: p.counts_in_mrr }])); },
     async loadFx() { return new Map((check(await sb.from("rev_fx_rates").select("currency,rate")) || []).map((r: any) => [String(r.currency).toLowerCase(), Number(r.rate)])); },
     async knownPlanIds() { return new Set((await fetchAll((a, b) => sb.from("rev_plans").select("price_id").order("price_id").range(a, b))).map((p: any) => p.price_id)); },
-    async registerPlan(priceId, name) { check(await sb.from("rev_plans").upsert({ price_id: priceId, name }, { onConflict: "price_id", ignoreDuplicates: true })); },
+    async registerPlan(priceId, name, auto) { check(await sb.from("rev_plans").upsert(auto ? { price_id: priceId, name, category: "saas", counts_in_mrr: true, por_revisar: true } : { price_id: priceId, name }, { onConflict: "price_id", ignoreDuplicates: true })); },
     async upsertCustomer(c) {
       const row: Record<string, unknown> = { key: c.key, source: c.source };
       if (c.name) row.name = c.name; if (c.email) row.email = c.email; if (c.country) row.country = c.country; if (c.companyId) row.company_id = c.companyId;
