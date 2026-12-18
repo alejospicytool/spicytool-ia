@@ -2957,7 +2957,7 @@ function TaskClientField({ task, followup, canEdit, onSave, onOpen }) {
 function TicketClientField({ ticket, followup, links, onSave }) {
   const [text, setText] = useState(ticket.client_name || "");
   const [cid, setCid] = useState(() => companyOfTicketName(links, ticket.client_name));
-  return <ClientPicker value={text} companyId={cid} followup={followup} placeholder="Sin cliente: buscá uno o escribí un nombre"
+  return <ClientPicker includeBaja value={text} companyId={cid} followup={followup} placeholder="Sin cliente: buscá uno o escribí un nombre"
     onChange={(n,c)=>{ setText(n); setCid(c); }} onCommit={(n,c)=>{ if ((n.trim()||null)!==(ticket.client_name||null)) onSave(n.trim()||null, c); }}/>;
 }
 
@@ -3167,7 +3167,7 @@ function TicketsView({ tickets, statusHistory, allUsers, currentUserEmail, curre
             </label>
 
             <div style={{ fontSize:12,color:"#666",fontWeight:500 }}>Cliente
-              <ClientPicker value={form.client_name} companyId={form.client_company_id} followup={followup} onChange={(n,c)=>setForm(f=>({...f,client_name:n,client_company_id:c}))}/>
+              <ClientPicker includeBaja value={form.client_name} companyId={form.client_company_id} followup={followup} onChange={(n,c)=>setForm(f=>({...f,client_name:n,client_company_id:c}))}/>
             </div>
 
             <div style={{ display:"flex",gap:12 }}>
