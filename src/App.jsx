@@ -5993,11 +5993,27 @@ export default function SpicyFinanzas() {
   },[]);
 
   // ── Load role + data when session available ──────────────────────────────
+  // Depende del id de la persona y no del objeto de sesión: Supabase emite un objeto nuevo cada vez que se vuelve a la pestaña
+  // o se renueva el token, y con eso se volvía a traer todo (además de cargar dos veces al abrir).
   useEffect(()=>{
     if (!session) return;
     loadAll();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Carga los datos una vez por sesión: si dependiera de loadAll (que se recrea en cada render) recargaría todo sin parar.
-  },[session]);
+  },[session?.user?.id]);
+
+  // Al volver a la pestaña se refresca en segundo plano solo si lo cargado tiene más de 5 minutos (para ver lo que cambiaron otros).
+  const lastLoadRef = useRef(0);
+  const loadAllRef = useRef(null);
+  useEffect(()=>{ loadAllRef.current = loadAll; });
+  useEffect(()=>{
+    if (!session?.user?.id) return;
+    const onVisible = ()=>{
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      if (Date.now() - lastLoadRef.current > 5*60*1000) loadAllRef.current();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return ()=>document.removeEventListener("visibilitychange", onVisible);
+  },[session?.user?.id]);
 
   // Tareas y Onboarding: después de guardar, además de recargar, se pide conciliar con Google Calendar (junta pedidos seguidos y nunca molesta si falla).
   function refreshAndSyncCalendar() { loadAll(); requestCalendarSync(); }
@@ -6008,6 +6024,7 @@ export default function SpicyFinanzas() {
   async function refreshAfterFollowup() { await syncFollowupTasks(); loadAll(); }
 
   async function loadAll() {
+    lastLoadRef.current = Date.now();
     // No reseteamos dataLoaded a false acá: este refresh se llama después de
     // cada acción chica (agregar un asignado, comentar, etc.) y si tira abajo
     // dataLoaded, el gate de "Cargando datos..." desmonta toda la vista actual
