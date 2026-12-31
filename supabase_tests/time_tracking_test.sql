@@ -56,56 +56,52 @@ begin
   if n <> 3 then raise exception 'T1 se esperaban 3 tramos, hubo %', n; end if;
 
   ------------------------------------------------------------------------
-  -- T2 inactividad: el modal vence sin respuesta → corta en la última actividad
+  -- T2 sin actividad en el backoffice el reloj sigue corriendo
   perform set_config('request.jwt.claims', json_build_object('sub', e2, 'role', 'authenticated')::text, true);
   perform set_config('app.time_now', '2026-10-13T12:00:00Z', true);
   perform iniciar_jornada('A');
-  perform set_config('app.time_now', '2026-10-13T12:10:00Z', true); perform heartbeat('A', 0);
-  -- a los 5 min de la última actividad NO debe pausar (el cliente se equivocó de momento)
-  perform set_config('app.time_now', '2026-10-13T12:15:00Z', true);
-  r := pausar_por_inactividad('A');
-  if r #>> '{jornada,estado}' <> 'trabajando' then raise exception 'T2 pausó antes de tiempo'; end if;
-  perform set_config('app.time_now', '2026-10-13T12:31:00Z', true);
-  r := pausar_por_inactividad('A');
-  if r #>> '{jornada,estado}' <> 'pausa' then raise exception 'T2 no pausó por inactividad'; end if;
-  select id into jid from jornadas where user_id = e2 and fecha = '2026-10-13';
-  select origen_cierre into s from tramos where jornada_id = jid and tipo = 'trabajo';
-  if s <> 'inactividad' then raise exception 'T2 origen esperado inactividad, fue %', s; end if;
-  if (select fin from tramos where jornada_id = jid and tipo = 'trabajo') <> '2026-10-13T12:10:00Z'::timestamptz then
-    raise exception 'T2 el tramo debía cortar en la última actividad (12:10Z)';
-  end if;
-  perform set_config('app.time_now', '2026-10-13T13:00:00Z', true);
+  perform set_config('app.time_now', '2026-10-13T14:00:00Z', true);
+  perform time_barrido(null);
+  r := pausar_por_inactividad('A');   -- lo llama el front anterior: ya no pausa
+  if r #>> '{jornada,estado}' <> 'trabajando' then raise exception 'T2 cortó por inactividad'; end if;
+  if (r ->> 'hoy_segundos')::integer <> 7200 then raise exception 'T2 en vivo esperado 7200 s, fue %', r ->> 'hoy_segundos'; end if;
+  if (r ->> 'puede_extender_segundos')::integer <> 28800 then raise exception 'T2 margen hasta el tope: %', r ->> 'puede_extender_segundos'; end if;
+  if (r #>> '{settings,max_work_hours}')::integer <> 10 then raise exception 'T2 tope esperado 10 h'; end if;
   perform terminar('Resumen de prueba');
-  select total_segundos into n from jornadas where id = jid;
-  if n <> 600 then raise exception 'T2 total esperado 600 s, fue %', n; end if;
+  select id, total_segundos into jid, n from jornadas where user_id = e2 and fecha = '2026-10-13';
+  if n <> 7200 then raise exception 'T2 total esperado 7200 s, fue %', n; end if;
 
   ------------------------------------------------------------------------
-  -- T3 sin heartbeats (pestaña cerrada) → tramo cerrado en el último heartbeat
+  -- T3 tope de horas trabajadas: las pausas no cuentan y corta justo en el tope
   perform set_config('app.time_now', '2026-10-14T12:00:00Z', true);
   perform iniciar_jornada('A');
-  perform set_config('app.time_now', '2026-10-14T12:05:00Z', true); perform heartbeat('A', 0);
-  perform set_config('app.time_now', '2026-10-14T13:00:00Z', true);
-  perform time_barrido(null);
+  perform set_config('app.time_now', '2026-10-14T16:00:00Z', true); perform pausar('A');
+  perform set_config('app.time_now', '2026-10-14T17:00:00Z', true); perform reanudar('A');
   select id into jid from jornadas where user_id = e2 and fecha = '2026-10-14';
-  if (select estado from jornadas where id = jid) <> 'pausa' then raise exception 'T3 debía quedar en pausa'; end if;
-  if (select fin from tramos where jornada_id = jid and tipo = 'trabajo') <> '2026-10-14T12:05:00Z'::timestamptz then
-    raise exception 'T3 el tramo debía cerrar en el último heartbeat (12:05Z)';
-  end if;
-  if (select origen_cierre from tramos where jornada_id = jid and tipo = 'trabajo') <> 'sin_heartbeat' then
-    raise exception 'T3 origen esperado sin_heartbeat';
-  end if;
-  r := heartbeat('A', 0);
-  if (r ->> 'ok')::boolean then raise exception 'T3 un heartbeat tardío no debía reactivar la jornada'; end if;
-
-  ------------------------------------------------------------------------
-  -- T4 cierre automático: la jornada olvidada se cierra sola y queda auto_cerrada
-  perform set_config('app.time_now', '2026-10-15T15:00:00Z', true);
+  perform set_config('app.time_now', '2026-10-14T22:59:00Z', true);
+  perform time_barrido(null);
+  if (select estado from jornadas where id = jid) <> 'trabajando' then raise exception 'T3 cerró antes del tope'; end if;
+  perform set_config('app.time_now', '2026-10-14T23:30:00Z', true);
+  if (select time_jornada_segundos(x) from jornadas x where x.id = jid) <> 36000 then raise exception 'T3 el tiempo en vivo pasó el tope'; end if;
   perform time_barrido(null);
   select estado, auto_cerrada, total_segundos, fin into rec from jornadas where id = jid;
+  if rec.estado <> 'finalizada' or not rec.auto_cerrada then raise exception 'T3 debía cerrarse como auto_cerrada'; end if;
+  if rec.total_segundos <> 36000 then raise exception 'T3 total esperado 36000 s, fue %', rec.total_segundos; end if;
+  if rec.fin <> '2026-10-14T23:00:00Z'::timestamptz then raise exception 'T3 debía cerrar en el tope (23:00Z), fue %', rec.fin; end if;
+  if not exists (select 1 from tramos where jornada_id = jid and origen_cierre = 'auto_cierre') then raise exception 'T3 origen esperado auto_cierre'; end if;
+
+  ------------------------------------------------------------------------
+  -- T4 pausa olvidada: se cierra sola al cambiar el día, en el momento de la pausa
+  perform set_config('app.time_now', '2026-10-15T12:00:00Z', true);
+  perform iniciar_jornada('A');
+  perform set_config('app.time_now', '2026-10-15T12:05:00Z', true); perform pausar('A');
+  perform set_config('app.time_now', '2026-10-16T15:00:00Z', true);
+  perform time_barrido(null);
+  select id, estado, auto_cerrada, total_segundos, fin into rec from jornadas where user_id = e2 and fecha = '2026-10-15';
   if rec.estado <> 'finalizada' or not rec.auto_cerrada then raise exception 'T4 debía cerrarse como auto_cerrada'; end if;
   if rec.total_segundos <> 300 then raise exception 'T4 total esperado 300 s, fue %', rec.total_segundos; end if;
-  if rec.fin <> '2026-10-14T12:05:00Z'::timestamptz then raise exception 'T4 debía cerrar en la última actividad'; end if;
-  select count(*) into n from tramos where jornada_id = jid;
+  if rec.fin <> '2026-10-15T12:05:00Z'::timestamptz then raise exception 'T4 debía cerrar al momento de la pausa'; end if;
+  select count(*) into n from tramos where jornada_id = rec.id;
   if n <> 1 then raise exception 'T4 el tramo de pausa de largo cero debía borrarse (hay % tramos)', n; end if;
 
   -- T4b mismo día, más de stale_hours sin actividad en pausa
@@ -288,10 +284,19 @@ begin
   end if;
 
   ------------------------------------------------------------------------
-  -- T11 el tiempo en vivo nunca pasa del último heartbeat + umbral de inactividad
-  perform set_config('app.time_now', '2026-10-28T02:52:00Z', true);   -- 22 min sin latir (aún no lo barre el job)
+  -- T11 una jornada en curso ocupa hasta ahora, y al llegar al tope se cierra sola
+  perform set_config('app.time_now', '2026-10-28T02:52:00Z', true);
   r := time_estado();
-  if (r ->> 'hoy_segundos')::integer > 1200 then raise exception 'T11 el tiempo en vivo superó el tope de inactividad (%)', r ->> 'hoy_segundos'; end if;
+  if (r ->> 'hoy_segundos')::integer <> 1320 then raise exception 'T11 en vivo esperado 1320 s, fue %', r ->> 'hoy_segundos'; end if;
+  if not time_hay_superposicion(e2, null, '2026-10-28T02:40:00Z', '2026-10-28T02:45:00Z') then
+    raise exception 'T11 la jornada en curso no contó como superposición';
+  end if;
+  perform set_config('app.time_now', '2026-10-28T13:00:00Z', true);
+  r := time_estado();
+  if r #> '{jornada}' is distinct from 'null'::jsonb then raise exception 'T11 debía cerrarse al llegar al tope: %', r; end if;
+  if (select total_segundos from jornadas where user_id = e2 and inicio = '2026-10-28T02:30:00Z') <> 36000 then
+    raise exception 'T11 total esperado 36000 s';
+  end if;
 end $$;
 
 select 'ALL TIME TRACKING TESTS PASSED' as result;

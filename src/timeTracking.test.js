@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   formatClock, formatHM, formatHours, formatDiffHours, baDateISO, addDaysISO, weekRangeISO, monthRangeISO,
-  baTimeToISO, formatTimeBA, estadoUI, liveSeconds, shouldSendHeartbeat, isIdleExpired, toCSV, csvEscape,
+  baTimeToISO, formatTimeBA, estadoUI, liveSeconds, toCSV, csvEscape,
   weekdayShort, timeErrorMessage, buildResumenDraft, ENTIDAD_LABEL,
 } from "./timeTracking.js";
 
@@ -77,20 +77,6 @@ describe("estado y reloj en vivo", () => {
     expect(liveSeconds({ jornada: { estado: "pausa" }, hoy_segundos: 600 }, 0, 99_000)).toBe(600);
     expect(liveSeconds({ jornada: null, hoy_segundos: 900 }, 0, 99_000)).toBe(900);
     expect(liveSeconds(null, 0, 1)).toBe(0);
-  });
-});
-
-describe("heartbeat e inactividad", () => {
-  it("solo manda heartbeat con la pestaña visible y actividad reciente", () => {
-    expect(shouldSendHeartbeat({ visible: true, idleMs: 10_000, heartbeatSeconds: 60 })).toBe(true);
-    expect(shouldSendHeartbeat({ visible: true, idleMs: 60_000, heartbeatSeconds: 60 })).toBe(true);
-    expect(shouldSendHeartbeat({ visible: true, idleMs: 61_000, heartbeatSeconds: 60 })).toBe(false);
-    expect(shouldSendHeartbeat({ visible: false, idleMs: 1_000, heartbeatSeconds: 60 })).toBe(false);
-  });
-  it("el umbral de inactividad viene de la configuración", () => {
-    expect(isIdleExpired({ idleMs: 19 * 60_000, inactivityMinutes: 20 })).toBe(false);
-    expect(isIdleExpired({ idleMs: 20 * 60_000, inactivityMinutes: 20 })).toBe(true);
-    expect(isIdleExpired({ idleMs: 20 * 60_000, inactivityMinutes: 30 })).toBe(false);
   });
 });
 

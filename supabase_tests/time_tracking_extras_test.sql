@@ -189,7 +189,7 @@ begin
   perform set_config('app.time_now', '2026-11-02T12:50:00Z', true); perform heartbeat('A', 0);
   perform set_config('app.time_now', '2026-11-02T13:12:00Z', true);
   r := pausar_por_inactividad('A');
-  if r #>> '{jornada,estado}' <> 'pausa' or r #>> '{tarea,id}' <> 'task_w_1' then raise exception 'W12 la pausa por inactividad debía mantener la tarea: %', r; end if;
+  if r #>> '{jornada,estado}' <> 'trabajando' or r #>> '{tarea,id}' <> 'task_w_1' then raise exception 'W12 sin actividad debía seguir trabajando en la tarea: %', r; end if;
   perform set_config('app.time_now', '2026-11-02T13:20:00Z', true);
   perform terminar('Resumen de prueba');
 

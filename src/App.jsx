@@ -5,7 +5,7 @@ import { PasoLinea, PasoEditor, PausaLinea, PausaEditor } from "./onboardingPaso
 import {
   formatClock, formatHM, formatHours, formatDiffHours, baDateISO, addDaysISO, weekRangeISO, monthRangeISO,
   baTimeToISO, formatTimeBA, formatDateBA, formatDateTimeBA, formatISODateShort, weekdayShort, estadoUI, liveSeconds,
-  shouldSendHeartbeat, isIdleExpired, toCSV, DIAS_SEMANA, timeErrorMessage, buildResumenDraft, ENTIDAD_LABEL,
+  toCSV, DIAS_SEMANA, timeErrorMessage, buildResumenDraft, ENTIDAD_LABEL,
 } from "./timeTracking.js";
 import { looksLikeSecret } from "./secrets.js";
 import { entitySearch, buildEntityLink, parseEntityLink, clearedSearch, LINK_TARGETS } from "./deepLinks.js";
@@ -4518,7 +4518,8 @@ function NotesView({ notes, allUsers, currentUserId, currentUserEmail, isAdmin, 
 // ── Control de jornada (tracker de tiempo) ─────────────────────────────────
 // El cálculo de horas y los permisos viven en la base (funciones SQL, ver
 // supabase_time_tracking.sql). Acá solo se muestra el estado y se mandan las
-// acciones/heartbeats.
+// acciones. El reloj corre hasta que la persona pausa o termina; el servidor lo
+// cierra solo al llegar al tope de horas.
 const TIME_SESSION_KEY = "spicy_time_session";
 function getTimeSessionId() {
   const fallback = () => "tab-" + Math.random().toString(36).slice(2) + Date.now();
@@ -4648,25 +4649,13 @@ function TimeTrackerBar({ center = null }) {
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [idleDeadline, setIdleDeadline] = useState(null);
-  const [countdown, setCountdown] = useState(0);
   const [endOpen, setEndOpen] = useState(false);
   const [endText, setEndText] = useState("");
-  const lastInteraction = useRef(Date.now());
-  const estadoRef = useRef(null);
-  const idleModalRef = useRef(null);
-
-  const settings = estado?.settings || { inactivity_minutes: 20, modal_response_seconds: 120, heartbeat_seconds: 60 };
   const ui = estadoUI(estado);
-  const jornada = estado?.jornada || null;
-  const otherSessionActive = jornada?.estado === "trabajando" && jornada.session_id !== sessionId && jornada.owner_vivo;
   const st = TIME_STATE_STYLE[ui];
-
-  useEffect(() => { estadoRef.current = estado; }, [estado]);
 
   function applyEstado(p) {
     if (!p) return;
-    estadoRef.current = p;
     timeStore.set(p);
   }
   async function refresh() {
@@ -4675,7 +4664,6 @@ function TimeTrackerBar({ center = null }) {
   async function act(fn, args) {
     setBusy(true); setError("");
     try {
-      lastInteraction.current = Date.now();
       applyEstado(await timeRpc(fn, args));
       window.dispatchEvent(new Event(TIME_CHANGED_EVENT));
     } catch (e) {
@@ -4694,14 +4682,6 @@ function TimeTrackerBar({ center = null }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Se arma una sola vez al abrir; refresh solo usa funciones fijas del módulo, no estado.
   }, []);
 
-  // Interacción dentro del backoffice: solo click, teclado y scroll (nada de mouse ni capturas)
-  useEffect(() => {
-    const mark = () => { lastInteraction.current = Date.now(); };
-    const evs = ["click", "keydown", "scroll", "touchstart"];
-    evs.forEach(e => window.addEventListener(e, mark, { capture: true, passive: true }));
-    return () => evs.forEach(e => window.removeEventListener(e, mark, { capture: true }));
-  }, []);
-
   // Reloj en vivo
   useEffect(() => {
     if (ui !== "trabajando") return;
@@ -4709,75 +4689,7 @@ function TimeTrackerBar({ center = null }) {
     return () => clearInterval(t);
   }, [ui]);
 
-  // Heartbeat: solo con la pestaña visible y actividad reciente
-  useEffect(() => {
-    const hb = settings.heartbeat_seconds;
-    const t = setInterval(async () => {
-      const e = estadoRef.current;
-      if (!e?.jornada || e.jornada.estado !== "trabajando") return;
-      const idleMs = Date.now() - lastInteraction.current;
-      if (!shouldSendHeartbeat({ visible: document.visibilityState === "visible", idleMs, heartbeatSeconds: hb })) return;
-      try {
-        const r = await timeRpc("heartbeat", { p_session: sessionId, p_idle_seconds: Math.floor(idleMs / 1000) });
-        if (r?.estado) applyEstado(r.estado);
-      } catch { /* sin red: el servidor corta en el último heartbeat recibido */ }
-    }, hb * 1000);
-    return () => clearInterval(t);
-  }, [settings.heartbeat_seconds, sessionId]);
-
-  // Detección de inactividad → modal "¿Seguís trabajando?"
-  useEffect(() => {
-    const t = setInterval(() => {
-      const e = estadoRef.current;
-      const j = e?.jornada;
-      if (!j || j.estado !== "trabajando" || j.session_id !== sessionId) {
-        if (idleModalRef.current) { idleModalRef.current = null; setIdleDeadline(null); }
-        return;
-      }
-      if (idleModalRef.current) return;
-      const idleMs = Date.now() - lastInteraction.current;
-      if (isIdleExpired({ idleMs, inactivityMinutes: e.settings.inactivity_minutes })) {
-        const deadline = Date.now() + e.settings.modal_response_seconds * 1000;
-        idleModalRef.current = deadline;
-        setIdleDeadline(deadline);
-      }
-    }, 5000);
-    return () => clearInterval(t);
-  }, [sessionId]);
-
-  // Cuenta regresiva del modal: sin respuesta → el servidor pausa en la última actividad
-  useEffect(() => {
-    if (!idleDeadline) return;
-    setCountdown(Math.max(0, Math.ceil((idleDeadline - Date.now()) / 1000)));
-    const t = setInterval(async () => {
-      const remain = Math.ceil((idleDeadline - Date.now()) / 1000);
-      setCountdown(Math.max(0, remain));
-      if (remain <= 0) {
-        clearInterval(t);
-        idleModalRef.current = null;
-        setIdleDeadline(null);
-        try {
-          applyEstado(await timeRpc("pausar_por_inactividad", { p_session: sessionId }));
-          window.dispatchEvent(new Event(TIME_CHANGED_EVENT));
-        } catch { /* lo resuelve el barrido del servidor */ }
-      }
-    }, 1000);
-    return () => clearInterval(t);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- sessionId es fijo mientras la pantalla está abierta (viene de useState sin setter).
-  }, [idleDeadline]);
-
-  async function stillWorking() {
-    lastInteraction.current = Date.now();
-    idleModalRef.current = null;
-    setIdleDeadline(null);
-    try {
-      const r = await timeRpc("heartbeat", { p_session: sessionId, p_idle_seconds: 0 });
-      if (r?.estado) applyEstado(r.estado);
-    } catch { /* se reintenta en el próximo heartbeat */ }
-  }
-
   const seconds = liveSeconds(estado, receivedAt, now);
-  const btn = { fontSize: 13 };
 
   return (
     <>
@@ -4800,12 +4712,6 @@ function TimeTrackerBar({ center = null }) {
         {center && <div className="spicy-timebar-center">{center}</div>}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           {error && <span style={{ fontSize: 12, color: ST_RED }}>{error}</span>}
-          {otherSessionActive && (
-            <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#92400E", background: "#FEF3C7", borderRadius: 8, padding: "5px 10px" }}>
-              Tu jornada está siendo seguida desde otra pestaña
-              <button className="spicy-btn-secondary" style={{ ...btn, padding: "3px 10px" }} disabled={busy} onClick={() => act("tomar_sesion", { p_session: sessionId })}>Usar esta pestaña</button>
-            </span>
-          )}
           {(ui === "sin_iniciar" || ui === "finalizada") && (
             <button className="spicy-btn-primary" disabled={busy || !estado} onClick={() => act("iniciar_jornada", { p_session: sessionId })}>
               {ui === "finalizada" ? "Iniciar otra jornada" : "Iniciar jornada"}
@@ -4841,18 +4747,6 @@ function TimeTrackerBar({ center = null }) {
         </div>
       )}
 
-      {idleDeadline && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 300, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-          <div style={{ background: "white", borderRadius: 16, width: "100%", maxWidth: 380, padding: 24, textAlign: "center" }}>
-            <div style={{ fontSize: 32 }}>⏳</div>
-            <div style={{ fontSize: 17, fontWeight: 700, color: "#111", marginTop: 8 }}>¿Seguís trabajando?</div>
-            <div style={{ fontSize: 13, color: "#666", margin: "8px 0 18px", lineHeight: 1.5 }}>
-              Hace {settings.inactivity_minutes} minutos que no hay actividad en el backoffice. Si no respondés, pausamos tu jornada en {countdown}s y el tiempo se corta en tu última actividad.
-            </div>
-            <button className="spicy-btn-primary" onClick={stillWorking}>Sí, sigo trabajando</button>
-          </div>
-        </div>
-      )}
     </>
   );
 }
@@ -5011,7 +4905,7 @@ function MiTiempoView({ currentUserId }) {
               <div style={{ fontSize: 13, color: "#555", minWidth: 110 }}>{formatTimeBA(j.inicio)} → {j.estado === "finalizada" ? formatTimeBA(j.fin) : "en curso"}</div>
               <div style={{ fontSize: 12, color: "#999", minWidth: 80 }}>pausas {formatHM(j.pausa_segundos)}</div>
               <div style={{ fontSize: 13, fontWeight: 700, color: "#111", minWidth: 64 }}>{formatHM(j.total_segundos)}</div>
-              {j.auto_cerrada && <span className="spicy-badge-amber" title="Se olvidó de terminar: el sistema la cerró en tu última actividad">auto-cerrada</span>}
+              {j.auto_cerrada && <span className="spicy-badge-amber" title="La cerró el sistema: llegó al tope de horas o quedó en pausa">auto-cerrada</span>}
               {j.auto_cerrada && j.revisada_at && <span className="spicy-badge-gray">revisada</span>}
               {j.estado !== "finalizada" && <span className="spicy-badge-green">abierta</span>}
               <span style={{ flex: 1 }}/>

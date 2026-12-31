@@ -1,7 +1,6 @@
 // Lógica pura del tracker de tiempo (control de jornada). Sin React ni Supabase,
 // para poder testearla con vitest. El cálculo de horas "oficial" vive en la base
-// (funciones SQL); acá solo hay formato, fechas en Buenos Aires y la lógica de
-// heartbeat/inactividad del cliente.
+// (funciones SQL); acá solo hay formato y fechas en Buenos Aires.
 
 export const BA_TZ = "America/Argentina/Buenos_Aires";
 // Argentina no tiene horario de verano desde 2009: el offset es fijo.
@@ -105,15 +104,6 @@ export function liveSeconds(estado, receivedAtMs, nowMs) {
   if (estado.jornada?.estado !== "trabajando") return base;
   const elapsed = Math.max(0, (nowMs - receivedAtMs) / 1000);
   return Math.floor(base + Math.min(elapsed, estado.puede_extender_segundos || 0));
-}
-
-// El heartbeat solo sale si la pestaña está visible y hubo interacción reciente.
-export function shouldSendHeartbeat({ visible, idleMs, heartbeatSeconds }) {
-  return !!visible && idleMs <= heartbeatSeconds * 1000;
-}
-
-export function isIdleExpired({ idleMs, inactivityMinutes }) {
-  return idleMs >= inactivityMinutes * 60 * 1000;
 }
 
 export function csvEscape(value) {

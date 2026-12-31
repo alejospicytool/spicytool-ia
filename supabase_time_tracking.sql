@@ -4,6 +4,9 @@
 -- time_tracking_reports_admin_functions y time_tracking_schedule_sweep.
 -- Este archivo queda solo como referencia. Tests: supabase_tests/time_tracking_test.sql.
 --
+-- OJO (31/12/2026): el corte por inactividad que se describe abajo YA NO RIGE.
+-- Lo reemplaza supabase_time_sin_inactividad.sql (corre hasta pausar/terminar, con tope de horas).
+--
 -- Diseño:
 --  * No hay backend propio: el "backend" son estas funciones SECURITY DEFINER + RLS.
 --    El cliente NO puede escribir en estas tablas (se revocó INSERT/UPDATE/DELETE):
