@@ -538,7 +538,7 @@ export default function SeguimientoApp({ sb, rows, allUsers, me, isAdmin, canWri
         </div>
       )}
 
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
+      <div className="spicy-kpi-row" style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
         {kpi("En la cartera", R.total, null)}
         {kpi("Le toca esta semana", R.toca, R.toca ? "incluye los atrasados" : "todo al día", R.toca ? "#B45309" : "#16A34A")}
         {kpi("Atrasados", R.vencidos, "ya pasó su fecha", R.vencidos ? "#C42F2F" : "#16A34A")}

@@ -105,7 +105,12 @@ export const RV_CSS = `
 .rv .empty{padding:24px 0;text-align:center;color:var(--muted);font-size:13px}
 .rv .notice{margin-bottom:14px;font-size:13px;padding:9px 14px;border-radius:10px}
 .rv .alert{border-radius:10px;padding:10px 14px;font-size:13px;display:flex;gap:10px;align-items:center;margin-bottom:8px}
-@media (max-width:640px){.rv .grid2{grid-template-columns:1fr}.rv .page-title{font-size:19px}.rv .kpi-value{font-size:20px}}
+@media (max-width:640px){.rv .grid2{grid-template-columns:1fr}.rv .page-title{font-size:19px}.rv .kpi-value{font-size:20px}
+.rv .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.rv .kpi{padding:14px}
+.rv .filter-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding-bottom:10px;margin-bottom:14px}
+.rv .filter-bar .filter-label,.rv .filter-bar .filter-sep{display:none}
+.rv .filter-bar .filter-group{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.rv .filter-bar .pill{flex-shrink:0;white-space:nowrap}}
 `;
 
 export function RvStyles() {

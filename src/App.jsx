@@ -164,6 +164,19 @@ function BrandStyles() {
         .spicy-main [style*="grid-template-columns"] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)) !important; }
         .spicy-nav-btn, .spicy-menu-tools button, .spicy-sec-btn { min-height: 44px; }
         .spicy-sec-move button { width: 40px; height: 36px; }
+        /* Barra del reloj: del ancho de la pantalla y en una línea (el buscador abajo, más bajo) */
+        .spicy-timebar { margin: -14px -14px 16px !important; padding: 8px 14px !important; gap: 8px !important; }
+        .spicy-timebar-state { gap: 8px !important; flex-wrap: wrap; min-width: 0; }
+        .spicy-timebar-label, .spicy-timebar-sub, .spicy-timebar-long { display: none; }
+        .spicy-timebar-clock { font-size: 18px !important; }
+        .spicy-timebar button.spicy-btn-primary, .spicy-timebar button.spicy-btn-secondary { padding: 6px 12px; min-height: 36px; }
+        .spicy-timebar .spicy-search-field { height: 34px; }
+        .spicy-timebar .spicy-timebar-center { margin: 0; }
+        .spicy-timebar-state > span { max-width: 100% !important; min-width: 0; }
+        /* Tarjetas de números de a dos */
+        .spicy-main [style*="grid-template-columns"]:has(> .spicy-kpi) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        .spicy-main .spicy-kpi { padding: 12px 14px; }
+        .spicy-main .spicy-kpi-row > .spicy-card { flex-basis: calc(50% - 6px) !important; box-sizing: border-box; margin-bottom: 0; }
       }
       .spicy-page-title { font-size: 22px; font-weight: 600; color: #111; margin-bottom: 24px; }
       .spicy-card {
@@ -3075,7 +3088,7 @@ function TicketsView({ tickets, statusHistory, allUsers, currentUserEmail, curre
           <div style={{ fontSize:20,fontWeight:700,color:"#111" }}>Tickets</div>
           <div style={{ fontSize:13,color:"#888",marginTop:4 }}>{visibleTickets.length} {visibleTickets.length===1?(filterAssignee===currentUserId?"ticket tuyo":"ticket"):(filterAssignee===currentUserId?"tickets tuyos":"tickets")} · Operaciones</div>
         </div>
-        <div style={{ display:"flex",gap:10,alignItems:"center" }}>
+        <div style={{ display:"flex",gap:10,alignItems:"center",flexWrap:"wrap" }}>
           <AssigneeScope value={filterAssignee} onChange={setFilterAssignee} allUsers={allUsers} meId={currentUserId||""} mine="Mis tickets" all="Todos los tickets" noun="tickets"/>
           <select aria-label="Filtrar por categoría" value={filterCategory} onChange={e=>setFilterCategory(e.target.value)} className="spicy-select">
             <option value="">Todas las categorías</option>
@@ -4693,14 +4706,14 @@ function TimeTrackerBar({ center = null }) {
 
   return (
     <>
-      <div style={{ position: "sticky", top: 0, zIndex: 90, margin: "-28px -32px 24px", padding: "10px 32px", background: "white", borderBottom: "1px solid #EBEBEB", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <span style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 600, color: "#111" }}>
+      <div className="spicy-timebar" style={{ position: "sticky", top: 0, zIndex: 90, margin: "-28px -32px 24px", padding: "10px 32px", background: "white", borderBottom: "1px solid #EBEBEB", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div className="spicy-timebar-state" style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <span title={st.label} style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 600, color: "#111" }}>
             <span style={{ width: 9, height: 9, borderRadius: "50%", background: st.color, boxShadow: ui === "trabajando" ? `0 0 0 3px ${st.color}33` : "none" }}/>
-            {st.label}
+            <span className="spicy-timebar-label">{st.label}</span>
           </span>
-          <span title="Tiempo trabajado hoy" style={{ fontSize: 20, fontWeight: 700, color: "#111", fontVariantNumeric: "tabular-nums" }}>{formatClock(seconds)}</span>
-          <span style={{ fontSize: 11, color: "#aaa" }}>trabajado hoy</span>
+          <span className="spicy-timebar-clock" title="Tiempo trabajado hoy" style={{ fontSize: 20, fontWeight: 700, color: "#111", fontVariantNumeric: "tabular-nums" }}>{formatClock(seconds)}</span>
+          <span className="spicy-timebar-sub" style={{ fontSize: 11, color: "#aaa" }}>trabajado hoy</span>
           {estado?.tarea && (
             <span title={estado.tarea.label} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: ui === "trabajando" ? "#166534" : "#92400E", background: ui === "trabajando" ? "#EDFAF3" : "#FEF3C7", borderRadius: 8, padding: "4px 6px 4px 10px", maxWidth: 360 }}>
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ui === "trabajando" ? "Trabajando en:" : "En pausa en:"} <b>{estado.tarea.label}</b></span>
@@ -4726,7 +4739,7 @@ function TimeTrackerBar({ center = null }) {
           {(ui === "trabajando" || ui === "pausa") && (
             <button className="spicy-btn-secondary" disabled={busy} style={{ color: ST_RED, borderColor: ST_RED_BG }}
               onClick={() => { setError(""); setEndText(buildResumenDraft(estado?.tareas_hoy)); setEndOpen(true); }}>
-              Terminar jornada
+              Terminar<span className="spicy-timebar-long"> jornada</span>
             </button>
           )}
         </div>
